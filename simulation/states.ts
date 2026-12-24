@@ -21,11 +21,14 @@ export class StateEngine {
                 if(edge) {
                     const to=sub.states!.find(s=>s.id===edge.target)!,from=sub.states!.find(s=>s.id===edge.source)!;
                     const pending=[...graph.tokens.values()].some(t=>t.owner===sub.id && (this.document.surfaces.some(s=>s.owner===sub.id && s.id===t.node) || (t.flight && this.document.surfaces.some(s=>s.id===t.flight!.target || s.id===t.node))));
-                    if(to.capacity<graph.owned(sub.id)+graph.reserved(sub.id) || pending)warnings.push(`State transition blocked: ${sub.name} has pieces in use or exceeds the destination capacity.`);
+                    if(!graph.fits(sub.id,to.capacity,to.capacities) || pending)warnings.push(`State transition blocked: ${sub.name} has pieces in use or exceeds the destination capacity.`);
                     else if(edge.duration===0) {applyState(sub,to);this.current.set(sub.id,to.id);}
                     else {this.flights.set(sub.id,{edge:edge.id,from,to,start:tick,end:tick+ticksFor(edge.duration)});applyState(sub,blendState(from,to,0));}
                 }
             }
+            const activeFlight=this.flights.get(sub.id);
+            const limits=activeFlight?blendState(activeFlight.from,activeFlight.to,0):sub.states!.find(s=>s.id===this.current.get(sub.id))!;
+            graph.setLimits(sub.id,limits.capacity,limits.capacities);
             const mirror=graph.document.subsystems.find(s=>s.id===sub.id)!;mirror.capacity=sub.capacity;
         }
         return warnings;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { stationCameraPosition, trackingFactor, configureEditOrbit } from '../ui/camera-model';
+import { stationCameraPosition, trackingFactor, configureEditOrbit, orbitPoint, anchorOrbit } from '../ui/camera-model';
 import * as THREE from 'three';
 import { Viewport } from '../ui/viewport';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -92,4 +92,45 @@ test('Edit mouse inputs orbit on right drag, pan on middle/Ctrl-right, reserve l
             assert.ok(camera.position.distanceTo(controls.target) < distance);
         } finally { controls.dispose(); }
     }
+});
+
+test('an off-center surface stays at its original pixel and distance during orbit and damping',()=>{
+    for(const camera of [new THREE.PerspectiveCamera(50,1),new THREE.OrthographicCamera(-4,4,4,-4)]){
+        camera.position.set(0,0,8);
+        const controls=new OrbitControls(camera);
+        controls.enableDamping=true;
+        camera.updateMatrixWorld();
+        const point=new THREE.Vector2(.42,-.32);
+        const ray=new THREE.Raycaster();
+        ray.setFromCamera(point,camera);
+        const group=new THREE.Group();
+        const box=new THREE.Mesh(new THREE.BoxGeometry(5,5,1));
+        box.position.z=2;
+        const hidden=box.clone();hidden.position.z=4;hidden.visible=false;
+        group.add(box,hidden);
+        const pivot=orbitPoint(ray,camera,controls.target,[group]);
+        assert.ok(Math.abs(pivot.z-2.5)<1e-9);
+        const initial=camera.position.clone(),radius=initial.distanceTo(pivot);
+        controls.addEventListener('change',anchorOrbit(camera,controls.target,pivot));
+        assert.ok(camera.position.equals(initial));
+        controls.rotateLeft(.7);
+        controls.rotateUp(.4);
+        for(let i=0;i<100;i++){
+            controls.update();
+            camera.updateMatrixWorld();
+            const screen=pivot.clone().project(camera);
+            assert.ok(Math.hypot(screen.x-point.x,screen.y-point.y)<1e-8);
+            assert.ok(Math.abs(camera.position.distanceTo(pivot)-radius)<1e-8);
+        }
+        assert.ok(camera.position.distanceTo(initial)>1);
+    }
+});
+
+test('empty space uses the view plane at the current target depth',()=>{
+    const camera=new THREE.PerspectiveCamera(45,1);
+    camera.position.z=5;camera.updateMatrixWorld();
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(-.5,.5),camera);
+    const point=orbitPoint(ray,camera,new THREE.Vector3(0,0,1),[]);
+    assert.ok(point.x<0&&point.y>0&&Math.abs(point.z-1)<1e-9);
 });

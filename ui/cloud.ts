@@ -11,13 +11,15 @@ let supportsSeasonField=false;
 let supportsTypedPieces=false;
 let supportsStates=false;
 let supportsNotPressed=false;
+let supportsCapacities=false;
+let supportsStateTargeting=false;
 let supportsTargeting=false;
 let supportsGraphRoutes=false;
 let supportsGraphLabels=false;
 let supportsGamepad=false;
 export const cloudEnabled=()=>!!identity;
 export const signedInUser=()=>identity?.user;
-export function configureCloud(session: Identity) {identity=session;supportsPiecePhysics=false;supportsSeasonField=false;supportsTypedPieces=false;supportsStates=false;supportsNotPressed=false;supportsTargeting=false;supportsGraphRoutes=false;supportsGraphLabels=false;supportsGamepad=false;}
+export function configureCloud(session: Identity) {identity=session;supportsCapacities=false;supportsStateTargeting=false;supportsPiecePhysics=false;supportsSeasonField=false;supportsTypedPieces=false;supportsStates=false;supportsNotPressed=false;supportsTargeting=false;supportsGraphRoutes=false;supportsGraphLabels=false;supportsGamepad=false;}
 export async function api<T>(path: string, options: RequestInit={}):Promise<T> {
     if(!identity)throw Error('Sign in required');
     const result=await fetch('/api'+path,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'content-type':'application/json','x-csrf-token':identity.csrfToken}:{}),...options.headers}});
@@ -41,8 +43,10 @@ export async function saveShared(document:RobotDocument) {
     const needsTypedPieces=pieceTypesFor(document).length>1;
     const needsStates=document.subsystems.some(s=>s.states?.length);
     const needsNotPressed=document.edges.some(e=>e.trigger==='not-pressed') || document.subsystems.some(s=>s.stateTransitions?.some(e=>e.trigger==='not-pressed'));
+    const needsCapacities=document.subsystems.some(s=>s.states?.some(t=>t.capacities));
+    const needsStateTargeting=document.subsystems.some(s=>s.states?.some(t=>t.targetingMode!==undefined||t.targetingFreedom!==undefined));
     const needsTargeting=document.subsystems.some(s=>(s.targetingMode ?? 'manual')!=='manual'||(s.targetingFreedom ?? DEFAULT_TARGETING_FREEDOM)!==DEFAULT_TARGETING_FREEDOM);
-    if((needsGraphLabels&&!supportsGraphLabels)||(needsGraphRoutes&&!supportsGraphRoutes)||(needsGamepad&&!supportsGamepad)||(needsPiecePhysics&&!supportsPiecePhysics)||(needsTypedPieces&&!supportsTypedPieces)||(needsSeasonField&&!supportsSeasonField)||(needsStates && !supportsStates) || (needsNotPressed && !supportsNotPressed) || (needsTargeting && !supportsTargeting)) {
+    if((needsCapacities&&!supportsCapacities)||(needsStateTargeting&&!supportsStateTargeting)||(needsGraphLabels&&!supportsGraphLabels)||(needsGraphRoutes&&!supportsGraphRoutes)||(needsGamepad&&!supportsGamepad)||(needsPiecePhysics&&!supportsPiecePhysics)||(needsTypedPieces&&!supportsTypedPieces)||(needsSeasonField&&!supportsSeasonField)||(needsStates && !supportsStates) || (needsNotPressed && !supportsNotPressed) || (needsTargeting && !supportsTargeting)) {
         const manifest=await api<{capabilities:string[]}>('/seasons/'+encodeURIComponent(document.seasonId));
         if(needsGraphLabels&&!manifest.capabilities?.includes('graph-label-position'))throw new ApiError(503,'SERVER_UPDATE_REQUIRED','The server needs the graph label update before saving label positions. Your local draft is preserved.');
         if(needsGraphRoutes&&!manifest.capabilities?.includes('graph-routes'))throw new ApiError(503,'SERVER_UPDATE_REQUIRED','The server needs the graph routing update before saving custom routes. Your local draft is preserved.');
@@ -61,6 +65,10 @@ export async function saveShared(document:RobotDocument) {
         supportsSeasonField=!!manifest.capabilities?.includes('season-field-v1');
         supportsStates=!!manifest.capabilities?.includes('subsystem-states');
         supportsNotPressed=!!manifest.capabilities?.includes('not-pressed-trigger');
+        supportsCapacities=!!manifest.capabilities?.includes('piece-capacities');
+        if(needsCapacities&&!supportsCapacities)throw new ApiError(503,'SERVER_UPDATE_REQUIRED','The server needs per-piece capacity support. Your local draft is preserved.');
+        supportsStateTargeting=!!manifest.capabilities?.includes('state-targeting');
+        if(needsStateTargeting&&!supportsStateTargeting)throw new ApiError(503,'SERVER_UPDATE_REQUIRED','The server needs state targeting support. Your local draft is preserved.');
         supportsTargeting=!!manifest.capabilities?.includes('subsystem-targeting');
     }
     const expectedRevision=savedRevisions.get(document.id), body=JSON.stringify({document,...(expectedRevision?{expectedRevision}:{})});

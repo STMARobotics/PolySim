@@ -1,3 +1,5 @@
+import {matchClock,runTicks,type DriveMode} from './drive-mode';
+import {drives,gears,gearFor,type Gear} from '../contracts/drivetrain';
 import {ensureField} from '../contracts/field-validation';
 import {seasons,seasonFor,pieceTypesFor,acceptedTypes,createSeasonRobot} from '../seasons/registry';
 import {fieldTree,fieldInspector} from './field-editor';
@@ -9,7 +11,7 @@ import {subsystemTree} from './tree-model';
 import {ensureStates,syncDefaults,previewDocument,addState,duplicateSubsystem} from '../contracts/states';
 import './style.css';
 import './workspace.css';
-import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, freeSpeed, id, nodeName, parseDocument, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
+import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, id, nodeName, parseDocument, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
 import { practice, sampleRobot } from '../seasons/practice';
 import type { Controls, FromWorker, Snapshot, ToWorker, InputFrame } from '../simulation/protocol';
 import {robotPreview} from './robot-preview';
@@ -25,6 +27,7 @@ import { SimulationClient } from '../simulation/client';
 import { displayValue, storedValue, displayIssue, propertyStep, inchProperty, inchInputLimits } from './units';
 import { keyboardDrive, gamepadControls, gamepadHeldBindings, driveBindings } from './drive-controls';
 if (cloudEnabled()) for (const [id, revision] of Object.entries(readCloudRevisions())) trackRevision(id, revision);
+const canEditField=()=>signedInUser()?.email.toLowerCase()==='zack.osowski@stmarobotics.org';
 let saving = false;
 let doc = snapDocumentInches(ensureStates(readDraft() ?? createSeasonRobot('reefscape-2025'))), selected = doc.id, selectedFace: Face = '+X';
 for(const action of doc.surfaces)if(!doc.layout[action.id])doc.layout[action.id]=nextNodePosition(doc);
@@ -35,14 +38,16 @@ let inspectorScope:'robot'|'field'='robot';
 let graphMode: 'travel'|'states'='travel', stateOwner='', stateEdgeSelection='';
 const openStates:Record<string,string|undefined>={};
 type WorkspaceView = 'edit' | 'graph' | 'drive';
-let activeView: WorkspaceView = 'edit', transformMode: 'translate' | 'scale' = 'translate';
+let activeView: WorkspaceView = 'edit', transformMode: 'translate' | 'scale' | 'rotate' = 'translate';
 let propertiesVisible = true, driverStation: DriverStation = 2, simulationDirty = true;
 let capturingBinding: {
     id: string;
     path: string;
 } | undefined;
 let undo: RobotDocument[] = [], redo: RobotDocument[] = [], dirty = false, drawing = false, lastUI = 0;
-let activeRunId = id(), runDocument: RobotDocument | undefined, runLimit = 14400, toastTimer: ReturnType<typeof setTimeout>, keys = new Set<string>(), virtual = new Set<string>();
+let driveMode:DriveMode='practice';
+let activeRunId = id(), runDocument: RobotDocument | undefined, runLimit = runTicks(driveMode), toastTimer: ReturnType<typeof setTimeout>, keys = new Set<string>(), virtual = new Set<string>();
+const matchFinished=()=>driveMode==='match'&&!isReplay&&!pendingPlay&&!!snapshot&&snapshot.tick>=runLimit;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const button = (action: string, text: string, cls = '', title = '') => `<button data-action="${action}" class="${cls}" ${title ? `title="${esc(title)}"` : ''}>${text}</button>`;
 root.innerHTML = `
@@ -53,9 +58,9 @@ root.innerHTML = `
   </header>
   <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div><small>Score</small><strong id="hud-score">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
-    <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${button('scope:field','Field','scope-tab')}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot basics</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('export', 'Export', 'text-button', 'Export robot JSON')}${button('import', 'Import', 'text-button', 'Import robot JSON')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
-    <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><span id="graph-selection" class="selection-name"></span><div class="graph-actions">${button('add-graph', '＋ Module', 'text-button')}${button('connect', '＋ Connection', 'text-button')}${button('graph-out', '−', 'icon-button', 'Zoom out')}${button('graph-in', '＋', 'icon-button', 'Zoom in')}${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}</div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div><small>Score</small><strong id="hud-score">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
+    <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
   </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const toast = (message: string) => { const el = $('#toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); };
@@ -119,7 +124,7 @@ const select = (which: string) => {
 const currentState=(sub:typeof doc.subsystems[number])=>sub.states!.find(s=>s.id===openStates[sub.id]) ?? sub.states!.find(s=>s.isDefault)!;
 function stateGraphDocument():RobotDocument {
     const sub=doc.subsystems.find(s=>s.id===stateOwner);
-    return {...doc,subsystems:(sub?.states ?? []).map(state=>({id:state.id,name:state.name,position:state.position,size:state.size,yaw:state.yaw,capacity:state.capacity,solid:!state.ignoreCollision})),surfaces:[],edges:(sub?.stateTransitions ?? []).map(e=>({...e,priority:0,concurrency:1})),layout:sub?.stateLayout ?? {}};
+    return {...doc,subsystems:(sub?.states ?? []).map(state=>({id:state.id,name:state.name,states:[state],position:state.position,size:state.size,yaw:state.yaw,capacity:state.capacity,solid:!state.ignoreCollision})),surfaces:[],edges:(sub?.stateTransitions ?? []).map(e=>({...e,priority:0,concurrency:1})),layout:sub?.stateLayout ?? {}};
 }
 function selectGraph(which:string) {
     if(graphMode==='travel'){select(which);return;}
@@ -133,7 +138,7 @@ function assignFace(owner:string,face:Face,type:Surface['type']|'score') {
 
     const sub=doc.subsystems.find(s=>s.id===owner);if(!sub)return;
     const state=currentState(sub);
-    if(doc.surfaces.some(s=>s.owner===owner&&s.stateId===state.id&&s.faces.includes(face))){toast('That face already has an action in this state.');return;}
+    if(doc.surfaces.some(s=>s.owner===owner&&s.stateId===state.id&&s.type===type&&s.faces.includes(face))){toast('That face already has this action type in this state.');return;}
     commit(d=>{const action={...createAction(sub,type,face),stateId:state.id};d.surfaces.push(action);d.layout[action.id]=nextNodePosition(d);selected=action.id;stateOwner=owner;openStates[owner]=state.id;});
 }
 
@@ -153,11 +158,12 @@ try {
         drawing = false;
         viewport?.setDrawing(false);
         render();
-    }, (which, position, size) => commit(d => {
-        const goal=d.field?.scoringElements.find(g=>g.id===which),source=d.field?.sources.find(g=>g.id===which);if(goal){goal.position=position;goal.size=size;return;}if(source){source.position=position;return;}
+    }, (which, position, size, rotation) => commit(d => {
+        const goal=d.field?.scoringElements.find(g=>g.id===which),source=d.field?.sources.find(g=>g.id===which);if(goal){goal.position=position;goal.size=size;if(rotation)[goal.roll,goal.pitch,goal.yaw]=rotation;return;}if(source){source.position=position;return;}
         const block = d.subsystems.find(s => s.id === which);
         if (block) {
             const state=currentState(block);state.position=position;state.size=size;
+            if(rotation)[state.roll,state.pitch,state.yaw]=rotation;
         }
     }));
 }
@@ -171,9 +177,9 @@ const graph = new GraphView($('#graph'), selectGraph, (which,p)=>commit(d=>{if(g
     commit(d=>{const edge={id:id(),source:a,target:b,duration:.5,key:'u',trigger:'press' as const};d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!.push(edge);stateEdgeSelection=edge.id;selected=stateOwner;});
 }, which=>{selectGraph(which);setPropertiesVisible(true);},(which,route)=>commit(d=>{const edges=graphMode==='travel'?d.edges:d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!;const edge=edges.find(e=>e.id===which);if(edge){if(route)edge.route=route;else delete edge.route;if(graphMode==='travel')selected=which;else stateEdgeSelection=which;}}),(which,position)=>commit(d=>{const edge=(graphMode==='travel'?d.edges:d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!).find(e=>e.id===which);if(edge){edge.labelPosition=position;if(graphMode==='travel')selected=which;else stateEdgeSelection=which;}}));
 
-new ActionBeam(root,()=>mode==='edit'&&activeView==='edit',(x,y)=>viewport?.actionTarget(x,y,(owner,face)=>{
+new ActionBeam(root,()=>mode==='edit'&&activeView==='edit',(x,y,type)=>viewport?.actionTarget(x,y,(owner,face)=>{
     if(inspectorScope==='field'){const goal=doc.field!.scoringElements.find(g=>g.id===owner);return !!goal&&!goal.surfaces.some(s=>s.faces.includes(face));}
-    const sub=doc.subsystems.find(s=>s.id===owner);return !!sub && !doc.surfaces.some(a=>a.owner===owner&&a.stateId===currentState(sub).id&&a.faces.includes(face));
+    const sub=doc.subsystems.find(s=>s.id===owner);return !!sub && !doc.surfaces.some(a=>a.owner===owner&&a.stateId===currentState(sub).id&&a.type===type&&a.faces.includes(face));
 }),target=>viewport?.highlightActionFace(target),on=>viewport?.setActionDragging(on),(target,type)=>assignFace(target.owner,target.face,type));
 const worker = new SimulationClient(() => new Worker(new URL('../simulation/worker.ts', import.meta.url), { type: 'module' }), location.protocol === 'file:' || new URLSearchParams(location.search).get('simulation') === 'local');
 const send = (message: ToWorker) => worker.postMessage(message);
@@ -254,7 +260,7 @@ function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevisio
     if(view==='drive')resumeDrive();
     graph.fit();
 }
-function start(replay?: InputFrame[], endTick = Number.MAX_SAFE_INTEGER) {
+function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
     const errors = validate(doc).filter(i => i.level === 'error');
     if (errors.length) {
         setWorkspaceView('edit');
@@ -301,17 +307,21 @@ function renderShell() {
     $('#tab-edit').classList.toggle('hidden',!robotEditable);
     $('#tab-graph').classList.toggle('hidden',!robotEditable);
     $('.project-actions').querySelectorAll<HTMLElement>('[data-action=save],[data-action=undo],[data-action=redo]').forEach(b=>b.classList.toggle('hidden',!robotEditable));
-    const sourceSelected=inspectorScope==='field'&&doc.field!.sources.some(s=>s.id===selected);if(sourceSelected&&transformMode==='scale'){transformMode='translate';viewport?.setTransformMode('translate');}
+    const sourceSelected=inspectorScope==='field'&&doc.field!.sources.some(s=>s.id===selected);if(sourceSelected&&transformMode!=='translate'){transformMode='translate';viewport?.setTransformMode('translate');}
     $('#robot-title').textContent = doc.name;
     $('#save-status').textContent = saving ? 'Saving…' : dirty ? (cloudEnabled() ? 'Unsynced' : 'Draft') : cloudEnabled() ? (sharedRevision(doc.id) ? `Saved · rev ${sharedRevision(doc.id)}` : 'Local draft') : 'Saved';
     $<HTMLButtonElement>('[data-action="save"]').disabled = !robotEditable || mode !== 'edit' || saving;
     $<HTMLButtonElement>('[data-action="undo"]').disabled = !undo.length || mode !== 'edit';
     $<HTMLButtonElement>('[data-action="redo"]').disabled = !redo.length || mode !== 'edit';
-    for (const action of ['add', 'connect', 'add-graph', 'transform:translate', 'transform:scale'])
+    for (const action of ['add', 'transform:translate', 'transform:scale','transform:rotate'])
         $<HTMLButtonElement>(`[data-action="${action}"]`).disabled = mode !== 'edit';
-    $('#mode-tag').textContent = pendingPlay ? 'Loading…' : mode === 'edit' ? 'Edit' : isReplay ? 'Replay' : mode === 'running' ? 'Live' : 'Paused';
+    document.querySelectorAll<HTMLButtonElement>('[data-action^="drive:"]').forEach(b=>{
+        b.setAttribute('aria-pressed',String(!isReplay&&b.dataset.action==='drive:'+driveMode));
+    });
+    $('#match-clock').classList.toggle('hidden',driveMode!=='match'||isReplay);
+    $('#mode-tag').textContent = pendingPlay ? 'Loading…' : mode === 'edit' ? 'Edit' : isReplay ? 'Replay' : matchFinished()?'Final':mode === 'running' ? 'Live' : 'Paused';
     $('#mode-tag').classList.toggle('live', mode === 'running');
-    $('#viewport-hint').textContent = activeView === 'edit' && mode === 'edit' && doc.subsystems.some(s => s.id === selected || doc.surfaces.some(a => a.id === selected && a.owner === s.id)) ? (transformMode === 'scale' ? 'Drag handles to resize' : 'Drag handles to move') : '';
+    $('#viewport-hint').textContent = activeView === 'edit' && mode === 'edit' && doc.subsystems.some(s => s.id === selected || doc.surfaces.some(a => a.id === selected && a.owner === s.id)) ? (transformMode==='rotate'?'Drag a ring to rotate':transformMode === 'scale' ? 'Drag handles to resize' : 'Drag handles to move') : '';
     $('#drive-note').textContent = isReplay ? 'Replay' : '';
     $('.drivebar').classList.toggle('hidden', activeView !== 'drive' || mode === 'edit');
     $('.runtime-hud').classList.toggle('hidden', activeView !== 'drive' || mode === 'edit');
@@ -322,10 +332,9 @@ function renderShell() {
     });
     document.querySelectorAll<HTMLElement>('[data-action^="station:"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.action === 'station:' + driverStation)));
     $('#field-selection').textContent = activeView === 'drive' || nodeName(doc, selected) === 'Missing node' ? '' : nodeName(doc, selected);
-    $('#graph-selection').textContent = [...doc.subsystems, ...doc.surfaces, ...doc.edges].some(n => n.id === selected) ? (doc.edges.some(e => e.id === selected) ? 'Connection' : nodeName(doc, selected)) : '';
     document.querySelectorAll<HTMLElement>('[data-action^="transform:"]').forEach(b => b.classList.toggle('active', b.dataset.action === 'transform:' + transformMode));
     const actions = driveBindings(doc);
-    $('#action-controls').innerHTML = actions.map(({key,label}) => `<button class="action-control" data-hold="${esc(key)}" ${mode === 'edit' || isReplay ? 'disabled' : ''}><kbd>${esc(bindingLabel(key))}</kbd>${esc(label)}</button>`).join('');
+    $('#action-controls').innerHTML = actions.map(({key,label}) => `<button class="action-control" data-hold="${esc(key)}" ${mode === 'edit' || isReplay || matchFinished() ? 'disabled' : ''}><kbd>${esc(bindingLabel(key))}</kbd>${esc(label)}</button>`).join('');
     $('#action-controls').querySelectorAll<HTMLButtonElement>('[data-hold]').forEach(b => {
         b.addEventListener('pointerdown', e => { virtual.add(b.dataset.hold!); b.setPointerCapture(e.pointerId); b.classList.add('held'); sendControls(); });
         const release = () => { virtual.delete(b.dataset.hold!); b.classList.remove('held'); sendControls(); };
@@ -334,19 +343,24 @@ function renderShell() {
     });
     const issues = validate(doc), errors = issues.filter(i => i.level === 'error').length;
     $('#validation-summary').innerHTML = `<span class="${errors ? 'error-text' : 'valid-text'}">${errors ? '⚠ ' + errors + ' errors' : '✓ Valid'}</span>`;
+    if(sourceSelected)$<HTMLButtonElement>('[data-action="transform:rotate"]').disabled=true;
     if(sourceSelected)$<HTMLButtonElement>('[data-action="transform:scale"]').disabled=true;
+    for(const b of document.querySelectorAll<HTMLButtonElement>('.robot-tools [data-action=duplicate],.robot-tools [data-action=remove-sub]')){
+        b.classList.toggle('hidden',inspectorScope==='field');
+        b.disabled=mode!=='edit'||!robotEditable||!doc.subsystems.some(s=>s.id===selected);
+    }
     $('#sub-count').textContent=String(inspectorScope==='field'?doc.field!.scoringElements.length:doc.subsystems.length);
     document.querySelectorAll<HTMLElement>('[data-action^="scope:"]').forEach(el=>el.classList.toggle('active',el.dataset.action==='scope:'+inspectorScope));
-    $('[data-select="robot"] strong').textContent=inspectorScope==='field'?'Field overview':'Robot basics';
+    $('[data-select="robot"] strong').textContent=inspectorScope==='field'?'Field overview':'Robot Properties';
     $('[data-action="add"]').textContent=inspectorScope==='field'?'＋ Scoring element':'＋ Subsystem';
 }
 function renderTree() {
     if(inspectorScope==='field'){$('#tree').innerHTML=fieldTree(doc,selected);return;}
     $('[data-select="robot"]').classList.toggle('selected', selected === doc.id);
-    $('#tree').innerHTML = subsystemTree(doc).map(({subsystem:sub,states})=>`<div class="tree-group"><button class="tree-row ${selected===sub.id?'selected':''}" data-select="${esc(sub.id)}"><span class="cube-icon">◇</span><span>${esc(sub.name)}</span><small>${sub.capacity}</small></button>${states.map(({state,actions})=>`<div class="tree-state-group"><button class="tree-state ${selected===sub.id&&openStates[sub.id]===state.id?'selected':''}" data-select="${esc(state.id)}" aria-label="${esc(sub.name+' / '+state.name)}"><span class="state-marker">${state.isDefault?'●':'◇'}</span><span>${esc(state.name)}</span></button>${actions.map(action=>`<button class="tree-surface tree-action ${selected===action.id?'selected':''}" data-select="${esc(action.id)}" aria-label="${esc(sub.name+' / '+state.name+' / '+action.name)}"><i class="swatch ${action.type}"></i><span>${esc(action.name)}</span></button>`).join('')}</div>`).join('')}</div>`).join('');
+    $('#tree').innerHTML = subsystemTree(doc).map(({subsystem:sub,states})=>`<div class="tree-group">${selected===sub.id?`<div class="tree-row selected"><span class="cube-icon">◇</span><span class="selected-subsystem-name"></span><small>${sub.capacity}</small></div>`:`<button class="tree-row ${selected===sub.id?'selected':''}" data-select="${esc(sub.id)}"><span class="cube-icon">◇</span><span>${esc(sub.name)}</span><small>${sub.capacity}</small></button>`}${states.map(({state,actions})=>`<div class="tree-state-group"><button class="tree-state ${selected===sub.id&&openStates[sub.id]===state.id?'selected':''}" data-select="${esc(state.id)}" aria-label="${esc(sub.name+' / '+state.name)}"><span class="state-marker">${state.isDefault?'●':'◇'}</span><span>${esc(state.name)}</span></button>${actions.map(action=>`<button class="tree-surface tree-action ${selected===action.id?'selected':''}" data-select="${esc(action.id)}" aria-label="${esc(sub.name+' / '+state.name+' / '+action.name)}"><i class="swatch ${action.type}"></i><span>${esc(action.name)}</span></button>`).join('')}</div>`).join('')}</div>`).join('');
 }
 const bindingField = (path: string, value: string) => `<label class="field"><span>Key</span><button type="button" aria-label="Key binding ${esc(bindingLabel(value))}" title="Click, then press a keyboard key or gamepad control" class="binding-capture ${capturingBinding?.id === selected && capturingBinding.path === path ? 'recording' : ''}" data-bind="${path}" ${mode !== 'edit' ? 'disabled' : ''}>${capturingBinding?.id === selected && capturingBinding.path === path ? 'Press a key or gamepad control…' : esc(bindingLabel(value))}</button></label>`;
-const field = (label: string, key: string, value: string | number, type = 'number', step = '0.01', help = '') => `<label class="field"><span>${label}</span><input data-field="${key}" type="${type}" value="${esc(typeof value === 'number' ? displayValue(key, value) : value)}" step="${propertyStep(key,step)}" ${key==='sub.targetingFreedom'?'min="0" max="360"':inchProperty(key)?inchInputLimits(key):''} ${mode !== 'edit' ? 'disabled' : ''} />${help ? `<small>${help}</small>` : ''}</label>`;
+const field = (label: string, key: string, value: string | number, type = 'number', step = '0.01', help = '') => `<label class="field"><span>${label}</span><input data-field="${key}" type="${type}" value="${esc(typeof value === 'number' ? displayValue(key, value) : value)}" step="${propertyStep(key,step)}" ${key==='state.targetingFreedom'?'min="0" max="360"':inchProperty(key)?inchInputLimits(key):''} ${mode !== 'edit' ? 'disabled' : ''} />${help ? `<small>${help}</small>` : ''}</label>`;
 const dropdown = (label: string, key: string, value: string, options: [
     string,
     string
@@ -354,13 +368,29 @@ const dropdown = (label: string, key: string, value: string, options: [
 const typeField=(path:string,types:string[])=>{const all=pieceTypesFor(doc),options:[string,string][]=all.map(p=>[p.id,p.name]);if(all.length>1)options.unshift([all.map(p=>p.id).join(','),all.map(p=>p.name).join(' + ')]);return dropdown('Accepted game pieces',path,types.join(','),options);};
 const section = (name: string, content: string) => `<section class="inspector-section"><h3>${name}</h3>${content}</section>`;
 const vectorFields = (label: string, key: string, value: Vec3) => `<div class="vector-label">${label}</div><div class="three-fields">${value.map((n, i) => field(['X', 'Y', 'Z'][i], `${key}.${i}`, n).replace('class="field"','class="field axis-field"')).join('')}</div>`;
+function transformTable(state: NonNullable<RobotDocument['subsystems'][number]['states']>[number]) {
+    const row=(title:string,paths:string[],values:number[])=>`<tr><th scope="row">${title}</th>${values.map((value,i)=>{
+        const key='state.'+paths[i];
+        return `<td><input type="number" aria-label="${title} ${'XYZ'[i]}" data-field="${key}" value="${displayValue(key,value)}" step="${propertyStep(key,'1')}" ${inchProperty(key)?inchInputLimits(key):''} ${mode==='edit'?'':'disabled'}></td>`;
+    }).join('')}</tr>`;
+    return `<table class="state-transform" aria-label="Transform">
+        <thead><tr><th></th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead>
+        <tbody>
+        ${row('Position · in',['position.0','position.1','position.2'],state.position)}
+        ${row('Dimensions · in',['size.0','size.1','size.2'],state.size)}
+        ${row('Rotation · °',['roll','pitch','yaw'],[state.roll,state.pitch,state.yaw])}
+        </tbody></table>`;
+}
 function renderInspector() {
     const sub = doc.subsystems.find(s => s.id === selected), surface = doc.surfaces.find(s => s.id === selected), edge = doc.edges.find(e => e.id === selected);
     if(sub){stateOwner=sub.id;if(!(sub.id in openStates))openStates[sub.id]=sub.states!.find(s=>s.isDefault)!.id;}
     const contextSub=sub ?? (surface?doc.subsystems.find(s=>s.id===surface.owner):edge?doc.subsystems.find(s=>s.id===surfaceForEdge(doc,edge)?.owner):undefined);
     const heading=$('.properties-heading');
-    heading.innerHTML=contextSub?`<input id="inspector-name" aria-label="Subsystem name" type="text" maxlength="100" value="${esc(contextSub.name)}" ${mode!=='edit'?'disabled':''}/>`:`<span>${edge?'Transition':'Robot'}</span>`;
-    const nameInput=heading.querySelector<HTMLInputElement>('#inspector-name');
+    const inlineName=inspectorScope==='robot'&&!!sub;
+    heading.classList.toggle('hidden',inlineName);
+    const nameHost=inlineName?$('.selected-subsystem-name'):heading;
+    nameHost.innerHTML=contextSub?`<input id="inspector-name" aria-label="Subsystem name" type="text" maxlength="100" value="${esc(contextSub.name)}" ${mode!=='edit'?'disabled':''}/>`:`<span>${edge?'Transition':'Robot'}</span>`;
+    const nameInput=nameHost.querySelector<HTMLInputElement>('#inspector-name');
     nameInput?.addEventListener('change',()=>{
         const name=nameInput.value.trim();if(!name){toast('Subsystem name is required.');nameInput.value=contextSub!.name;return;}
         if(name!==contextSub!.name)commit(d=>{d.subsystems.find(s=>s.id===contextSub!.id)!.name=name;});
@@ -380,17 +410,21 @@ function renderInspector() {
         if(edge)html+=section('State transition',`<div class="route-card">${esc(sub.states!.find(s=>s.id===edge.source)?.name)} → ${esc(sub.states!.find(s=>s.id===edge.target)?.name)}</div>`+bindingField('stateEdge.key',edge.key)+dropdown('Trigger','stateEdge.trigger',edge.trigger,TRIGGER_OPTIONS)+field('Transition time · s','stateEdge.duration',edge.duration)+button('delete-state-edge','Remove transition','danger wide'));
     }
     else if (sub) {
-        html+=section('Targeting',dropdown('Targeting Mode','sub.targetingMode',sub.targetingMode ?? 'manual',TARGETING_OPTIONS)+(isTurretMode(sub.targetingMode)?field('Degrees of freedom · degrees','sub.targetingFreedom',sub.targetingFreedom ?? DEFAULT_TARGETING_FREEDOM,'number','1','Total rotation range, split equally around startup yaw.'):''));
         html+=`<div class="states-list">${sub.states!.map(state=>{
             const open=openStates[sub.id]===state.id;
-            return `<section class="state-section"><button class="state-toggle" data-action="toggle-state:${esc(state.id)}" aria-expanded="${open}"><span>${open?'▾':'▸'} ${esc(state.name)}</span>${state.isDefault?'<small>Default</small>':''}</button>${open?`<div class="state-properties"><label class="check-field"><input type="checkbox" data-default-state="${esc(state.id)}" ${state.isDefault?'checked':''} ${mode!=='edit'?'disabled':''}/><span>Is default state</span></label>${field('State name','state.name',state.name,'text')}${vectorFields('Position · in','state.position',state.position)}${vectorFields('Dimensions · in','state.size',state.size)}${field('Yaw · degrees','state.yaw',state.yaw)}${field('Pitch · degrees','state.pitch',state.pitch)}${field('Roll · degrees','state.roll',state.roll)}${field('Total capacity · pieces','state.capacity',state.capacity,'number','1')}<label class="check-field"><input data-field="state.ignoreCollision" type="checkbox" ${state.ignoreCollision?'checked':''} ${mode!=='edit'?'disabled':''}/><span>Ignore collision</span></label><h3>Action surfaces</h3><p class="help-text">Drag and drop to target surface</p><div class="two-buttons"><button class="secondary" type="button" data-drag-action="intake" ${activeView!=='edit'||mode!=='edit'?'disabled':''}>＋ Intake</button><button class="secondary" type="button" data-drag-action="outtake" ${activeView!=='edit'||mode!=='edit'?'disabled':''}>＋ Outtake</button></div>${doc.surfaces.filter(a=>a.owner===sub.id&&a.stateId===state.id).map(a=>`<button class="state-action-row" data-select="${esc(a.id)}">${esc(a.name)} · ${a.type}</button>`).join('')}${button('remove-state:'+state.id,'Remove state','danger wide')}</div>`:''}</section>`;
+            const targeting=state.targetingMode??sub.targetingMode??'manual';
+            return `<section class="state-section"><div class="state-heading"><button class="state-toggle" data-action="toggle-state:${esc(state.id)}" aria-expanded="${open}"><span>${open?'▾':'▸'} ${esc(state.name)}</span></button>
+                <label class="state-default"><input type="checkbox" aria-label="Default state · ${esc(state.name)}" data-default-state="${esc(state.id)}" ${state.isDefault?'checked':''} ${mode!=='edit'?'disabled':''}/>Default</label></div>
+                ${open?`<div class="state-properties"><h3>Properties</h3>${field('Name','state.name',state.name,'text')}${dropdown('Targeting Mode','state.targetingMode',targeting,TARGETING_OPTIONS)}
+                ${isTurretMode(targeting)?field('Degrees of freedom · degrees','state.targetingFreedom',state.targetingFreedom??sub.targetingFreedom??DEFAULT_TARGETING_FREEDOM,'number','1'):''}
+                ${transformTable(state)}
+                <div class="piece-limits">${pieceTypesFor(doc).map(p=>field(esc(p.name)+' capacity',state.capacities?'state.capacities.'+p.id:'state.capacity',state.capacities?.[p.id]??state.capacity,'number','1')).join('')}</div><label class="check-field"><input data-field="state.ignoreCollision" type="checkbox" ${state.ignoreCollision?'checked':''} ${mode!=='edit'?'disabled':''}/><span>Ignore collision</span></label><h3>Action surfaces</h3><p class="help-text">Drag and drop to target surface</p><div class="two-buttons"><button class="secondary" type="button" data-drag-action="intake" ${activeView!=='edit'||mode!=='edit'?'disabled':''}>＋ Intake</button><button class="secondary" type="button" data-drag-action="outtake" ${activeView!=='edit'||mode!=='edit'?'disabled':''}>＋ Outtake</button></div>${doc.surfaces.filter(a=>a.owner===sub.id&&a.stateId===state.id).map(a=>`<button class="state-action-row" data-select="${esc(a.id)}">${esc(a.name)} · ${a.type}</button>`).join('')}${button('remove-state:'+state.id,'Remove state','danger wide')}</div>`:''}</section>`;
         }).join('')}</div>${button('add-state','＋ Add state','secondary wide add-state')}`;
-        html+=section('Subsystem actions',`<div class="two-buttons">${button('duplicate','Duplicate','secondary')}${button('delete','Remove','danger')}</div>`);
     }
     else if (surface) {
         html += section('Action surface', field('Name', 'surface.name', surface.name, 'text') + typeField('surface.accepts',acceptedTypes(doc,surface)) + dropdown('Type', 'surface.type', surface.type, [['intake', 'Intake · blue'], ['outtake', 'Outtake · red']]) + `<p class="help-text">Owner: ${esc(nodeName(doc, surface.owner))}</p>`);
-        html += section('Face group', `<div class="face-grid">${FACES.map(f => { const taken = doc.surfaces.some(s => s.id !== surface.id && s.owner === surface.owner && s.stateId===surface.stateId && s.faces.includes(f)); return `<label class="face-check ${taken ? 'unavailable' : ''}"><input type="checkbox" data-face="${f}" ${surface.faces.includes(f) ? 'checked' : ''} ${taken || mode !== 'edit' ? 'disabled' : ''}/>${f}</label>`; }).join('')}</div><p class="help-text">Faces share one action state. Each face can belong to only one group.</p>`);
-        html += section('Action rate', field('Minimum interval · s', 'surface.interval', surface.interval) + doc.edges.filter(e=>surfaceForEdge(doc,e)?.id===surface.id).map(e=>button('edit-transition:'+e.id,(pieceTypesFor(doc).find(p=>p.id===e.pieceType)?.name ?? '')+' transition','secondary wide')).join(''));
+        html += section('Face group', `<div class="face-grid">${FACES.map(f => { const taken = doc.surfaces.some(s => s.id !== surface.id && s.owner === surface.owner && s.stateId===surface.stateId && s.type===surface.type && s.faces.includes(f)); return `<label class="face-check ${taken ? 'unavailable' : ''}"><input type="checkbox" data-face="${f}" ${surface.faces.includes(f) ? 'checked' : ''} ${taken || mode !== 'edit' ? 'disabled' : ''}/>${f}</label>`; }).join('')}</div><p class="help-text">A face can have one intake and one outtake.</p>`);
+        html += section('Action rate', field('Minimum interval · s', 'surface.interval', surface.interval));
         if (surface.type === 'outtake')
             html += section('Launch configuration', dropdown('Release face', 'releaseFace', surface.faces[0] ?? '+X', surface.faces.map(f => [f, f])) + field('Exit speed · m/s', 'surface.speed', surface.speed) + `<div class="vector-label">Simultaneous game piece outtake</div><div class="two-buttons">${field('Units X · across', 'surface.unitsX', surface.unitsX ?? 1, 'number', '1')}${field('Units Y · up', 'surface.unitsY', surface.unitsY ?? 1, 'number', '1')}</div>` + field('Local yaw · degrees', 'surface.yaw', surface.yaw) + field('Local pitch · degrees', 'surface.pitch', surface.pitch) + vectorFields('Exit angular velocity · deg/s', 'surface.spin', surface.spin) + `<p class="help-text">Yaw/pitch use the subsystem frame (+X at zero). Robot point velocity and angular velocity are added at release. Ball orientation has no aerodynamic effect.</p>`);
         html += section('Surface actions', button('delete', 'Delete action surface', 'danger wide'));
@@ -404,19 +438,26 @@ function renderInspector() {
             html += section('Last run', `<dl class="metric-list"><dt>Completed deliveries</dt><dd>${metric.deliveries}</dd><dt>Capacity blocked</dt><dd>${(metric.capacityTicks * DT).toFixed(2)} s</dd><dt>Waiting for input</dt><dd>${(metric.inputTicks * DT).toFixed(2)} s</dd><dt>Throughput</dt><dd>${(metric.deliveries / Math.max(DT, snapshot!.tick * DT)).toFixed(2)} /s</dd></dl>`);
         if (!action) html += section('Connection actions', button('delete', 'Remove connection', 'danger wide'));
     }
-    else if (selected === '@connect') {
-        const nodes = doc.subsystems;
-        html += section('New connection', `<form id="connection-form">${dropdown('Game piece','new.pieceType',pieceTypesFor(doc)[0].id,pieceTypesFor(doc).map(p=>[p.id,p.name])).replace('data-field="new.pieceType"','name="pieceType"')}<label class="field"><span>Source</span><select name="source">${nodes.map(n => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}</select></label><label class="field"><span>Destination</span><select name="target">${nodes.map(n => `<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('')}</select></label><button class="primary wide" type="submit">Create connection</button></form><p class="help-text">Connect subsystems here or drag between their ports. Action links are automatic.</p>`);
-    }
     else {
         const b = doc.basics;
-        html += section('Robot basics', field('Robot name', 'robot.name', doc.name, 'text') + `<div class="robot-meta"><span>Revision ${doc.revision}</span><span>${esc(seasonFor(doc.seasonId).title)}</span></div>`);
+        html += section('Robot Properties', field('Robot name', 'robot.name', doc.name, 'text') + `<div class="robot-meta"><span>Revision ${doc.revision}</span><span>${esc(seasonFor(doc.seasonId).title)}</span></div>`);
         html += section('Chassis envelope', field('Length · X · in', 'basics.length', b.length) + field('Width · Y · in', 'basics.width', b.width) + field('Height · Z · in', 'basics.height', b.height) + field('Mass · lb', 'basics.mass', b.mass));
-        html += section('Planar drivetrain', field('Wheel diameter · in', 'basics.wheelDiameter', b.wheelDiameter) + field('Drive reduction', 'basics.reduction', b.reduction, 'number', '.01', 'Motor revolutions per wheel revolution.') + field('Motor free speed · rpm', 'basics.motorRPM', b.motorRPM, 'number', '1') + `<div class="speed-estimate"><small>Theoretical free speed</small><strong>${displayValue('basics.loadedSpeed', freeSpeed(doc)).toFixed(2)} <span>m/s</span></strong></div>` + field('Loaded speed · m/s', 'basics.loadedSpeed', b.loadedSpeed) + field('Acceleration / deceleration · m/s²', 'basics.acceleration', b.acceleration) + field('Max angular speed · deg/s', 'basics.angularSpeed', b.angularSpeed) + `<p class="help-text">Starting estimates. Module positions use the four chassis corners. Angular acceleration is fixed at 343.77 deg/s². This model does not estimate traction, current, battery sag, or tipping.</p>`);
+        html += section('Drivetrain', dropdown('Base gear ratio · Kraken X60 FOC','gear',gearFor(b.reduction),
+            gears.map(g=>[g,`${g} · ${drives[g].reduction}:1 · ${drives[g].fps} ft/s`])));
     }
     $('#inspector').innerHTML = html;
     $('#inspector').querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-field]').forEach(el => el.addEventListener('change', () => {
         const path = el.dataset.field!;
+        if(path==='state.capacity'||path.startsWith('state.capacities.')){
+            const min=path==='state.capacity'?1:0;
+            if(!el.value||!Number.isInteger(Number(el.value))||Number(el.value)<min||Number(el.value)>100){
+                toast(`Capacity must be a whole number from ${min} to 100.`);renderInspector();return;
+            }
+        }
+        if(path==='gear'){commit(d=>{d.basics.reduction=drives[el.value as Gear].reduction;});return;}
+        if(path==='surface.type'&&surface&&doc.surfaces.some(other=>other.id!==surface.id&&other.type===el.value&&other.owner===surface.owner&&other.stateId===surface.stateId&&other.faces.some(f=>surface.faces.includes(f)))){
+            toast('A selected face already has that action type.');renderInspector();return;
+        }
         if(path==='scoreSurface.name'&&!el.value.trim()){toast('A scoring surface name is required.');renderInspector();return;}
         if (path === 'face') {
             selectedFace = el.value as Face;
@@ -440,7 +481,7 @@ function renderInspector() {
             if(path==='goal.capacity')value=Math.round(Math.max(1,Math.min(1000,value as number)));
             if(path==='source.cooldown')value=Math.max(.1,Math.min(300,value as number));
             if(path.startsWith('source.velocity.'))value=Math.max(-20,Math.min(20,value as number));
-            if(path==='sub.targetingFreedom')value=Math.max(0,Math.min(2*Math.PI,value as number));
+            if(path==='state.targetingFreedom')value=Math.max(0,Math.min(2*Math.PI,value as number));
             if(inchProperty(path)&&Math.abs(displayValue(path,value as number)-typed)>1e-7)toast(`Rounded to ${displayValue(path,value as number)} in · 0.5-inch grid.`);
         }
         commit(d => {
@@ -466,7 +507,6 @@ function renderInspector() {
         commit(d=>{for(const state of d.subsystems.find(s=>s.id===selected)!.states!)state.isDefault=state.id===el.dataset.defaultState;});
         toast(`Default changed from ${before.name}. This replaces the previous default; it does not add another.`);
     }));
-    $('#connection-form')?.addEventListener('submit', e => { e.preventDefault(); const form = new FormData(e.target as HTMLFormElement); addConnection(String(form.get('source')),String(form.get('target')),String(form.get('pieceType'))); });
 }
 function addConnection(source:string,target:string,pieceType=pieceTypesFor(doc)[0].id) {
     if (doc.surfaces.some(s => s.id === source || s.id === target)) {
@@ -486,12 +526,13 @@ function addConnection(source:string,target:string,pieceType=pieceTypesFor(doc)[
 function updateRuntime() {
     const s = snapshot;
     $('#hud-pickups').textContent = String(s?.pickups ?? 0);
+    $('#hud-time').textContent=matchClock(s?.tick??0);
     $('#hud-score').textContent = String(s?.score ?? 0);
-    $('#runtime-status').textContent = mode === 'edit' ? '' : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
+    $('#runtime-status').textContent = mode === 'edit' ? '' : matchFinished() ? 'Match over · Final score '+s!.score : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
     $('#runtime-status').classList.toggle('warning-text', !!s?.blocked.length || !!s?.slow);
 }
 function showValidation() { const issues = validate(doc); modal(modalHead('Design check', 'Validation & model scope') + `<div class="modal-body"><div class="notice">Fix errors before driving. Model notes describe the limits of this offline prototype.</div><div class="issue-list">${issues.map(i => `<button class="issue ${i.level}" data-issue="${esc(i.object)}"><span>${i.level === 'error' ? '⚠' : 'ⓘ'}</span><div><strong>${i.level === 'error' ? 'Fix required' : 'Model note'}</strong><p>${esc(displayIssue(i.message))}</p></div></button>`).join('')}</div></div>`); }
-const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot library</h2><div class="library-header-actions">${button('new','＋ New robot','primary')}${button('close','×','close-button','Close library')}</div></div>`;
+const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot library</h2><div class="library-header-actions">${button('import','Import','secondary','Import robot JSON')}${button('export','Export','secondary','Export current robot JSON')}${button('new','＋ New robot','primary')}${button('close','×','close-button','Close library')}</div></div>`;
 const libraryToolbar=()=>`<div class="library-toolbar"><label class="field"><span>Season</span><select id="new-season" aria-label="Season">${seasons.map(s=>`<option value="${s.id}" ${s.id===librarySeason?'selected':''}>${esc(s.title)}</option>`).join('')}</select></label></div>`;
 const updatedLabel=(date:string)=>esc(new Date(date).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}));
 function libraryCard(r:{id:string;name:string;updated:string},creator:string,editable:boolean,preview:string) {
@@ -503,7 +544,7 @@ function showLocalLibrary() {
 }
 let cloudRows: RobotSummary[] = [], libraryCursor: string|undefined, libraryRequest=0;
 $<HTMLDialogElement>('#modal').addEventListener('close',()=>{libraryRequest++;$('#tab-library').setAttribute('aria-selected','false');document.querySelectorAll<HTMLElement>('[data-action^="workspace:"]').forEach(tab=>tab.setAttribute('aria-selected',String(tab.dataset.action==='workspace:'+activeView)));});
-const previewCache=new Map<string,{revision:number;svg:string}>();
+const previewCache=new Map<string,{revision:number;preview:string}>();
 async function showLibrary(more = false) {
     const request=++libraryRequest;
     if (!cloudEnabled()) { showLocalLibrary(); return; }
@@ -514,15 +555,15 @@ async function showLibrary(more = false) {
         cloudRows = more ? [...cloudRows, ...page.items] : page.items;
         libraryCursor = page.cursor;
         cloudRows.forEach(r=>robotMetadata.set(r.id,r));
-        modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.svg:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length ? '<p class="library-empty">Create your first robot to get started.</p>' : ''}</div>`);
+        modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length ? '<p class="library-empty">Create your first robot to get started.</p>' : ''}</div>`);
         await Promise.allSettled(cloudRows.map(async r=>{
             if(previewCache.get(r.id)?.revision===r.revision)return;
-            let svg:string;
-            try{const robot=await cloudRobot(r.id);svg=robotPreview(robot);previewCache.set(r.id,{revision:robot.revision,svg});}
-            catch{svg='<span>Preview unavailable</span>';}
+            let preview:string;
+            try{const robot=await cloudRobot(r.id);preview=robotPreview(robot);previewCache.set(r.id,{revision:robot.revision,preview});}
+            catch{preview='<span>Preview unavailable</span>';}
             if(request!==libraryRequest)return;
             const target=Array.from(document.querySelectorAll<HTMLElement>('[data-preview]')).find(el=>el.dataset.preview===r.id);
-            if(target)target.innerHTML=svg;
+            if(target)target.innerHTML=preview;
         }));
     } catch (e) {if(request===libraryRequest)modal(libraryHeader() + `<div class="modal-body"><p>${esc(e instanceof Error ? e.message : 'Unable to load robots.')}</p>${button('library', 'Retry', 'secondary')}</div>`);}
 }
@@ -558,7 +599,7 @@ function showResults() {
     $('[data-action="run-json"]').addEventListener('click', () => download('polysim-run.json', JSON.stringify(runs[Number($<HTMLSelectElement>('#compare-a').value)], null, 2)));
 }
 function exportCSV(run: SavedRun) { download('polysim-metrics.csv', metricsCSV(run), 'text/csv'); }
-function help() { modal(modalHead('HELP', 'PolySim') + `<div class="modal-body help-body"><div class="help-steps"><div><h3>Edit</h3><p>Select a box and drag its Move or Resize handles. The right inspector contains dimensions, capacity, faces and bindings. Hide expands the editor; Inspector restores the pane.</p></div><div><h3>Graph</h3><p>Nodes snap to the dot grid. Drag from an output port onto a destination. Select a connection and drag its highlighted segments to organize the route; Reset route restores automatic routing. Drag a key/time label to slide it along its own transition without moving the line. Select any module or connection to edit it in the inspector.</p></div><div><h3>Drive</h3><p>Choose driver station 1, 2 or 3. The camera stays behind the station and smoothly tracks the robot. WASD moves; left/right arrows rotate. Opening Drive starts play automatically. Leaving Drive pauses play.</p></div></div><p>Click a key binding, then press a keyboard key, gamepad button, trigger, or stick direction. Gamepad labels use the standard controller layout. Yellow fills each box from the bottom according to owned inventory and capacity.</p><p>Save keeps robots in this browser. Export creates a JSON backup.</p><details class="event-details"><summary>Model limits</summary><p>Estimated practice fixture. No official FRC rules, drag, traction, tipping, articulated mechanisms or cloud sharing. Full assumptions appear in Results and the offline documentation.</p></details>${button('close', 'Close', 'primary')}</div>`); }
+function help() { modal(modalHead('HELP', 'PolySim') + `<div class="modal-body help-body"><div class="help-steps"><div><h3>Edit</h3><p>Select a box and drag its Move, Resize or Rotate handles. The right inspector contains dimensions, capacity, faces and bindings. Hide expands the editor; Inspector restores the pane.</p></div><div><h3>Graph</h3><p>Nodes snap to the dot grid. Drag from an output port onto a destination. Select a connection and drag its highlighted segments to organize the route. Drag a key/time label to slide it along its own transition without moving the line. Select any module or connection to edit it in the inspector.</p></div><div><h3>Drive</h3><p>Choose driver station 1, 2 or 3. The camera stays behind the station and smoothly tracks the robot. WASD moves; left/right arrows rotate. Opening Drive starts play automatically. Leaving Drive pauses play.</p></div></div><p>Click a key binding, then press a keyboard key, gamepad button, trigger, or stick direction. Gamepad labels use the standard controller layout. Yellow fills each box from the bottom according to owned inventory and capacity.</p><p>Save keeps robots in this browser. Export creates a JSON backup.</p><details class="event-details"><summary>Model limits</summary><p>Estimated practice fixture. No official FRC rules, drag, traction, tipping, articulated mechanisms or cloud sharing. Full assumptions appear in Results and the offline documentation.</p></details>${button('close', 'Close', 'primary')}</div>`); }
 function removeSelected() {
     if(inspectorScope==='field'){$('#inspector').querySelector<HTMLButtonElement>('[data-action="field:delete"]')?.click();return;}
     const edge = doc.edges.find(e => e.id === selected);
@@ -615,6 +656,7 @@ document.addEventListener('click', async e => {
     if (!target || target.disabled)
         return;
     const action = target.dataset.action!;
+    if(action==='scope:field'&&!canEditField())return;
     if(action.startsWith('scope:')){inspectorScope=action==='scope:field'?'field':'robot';selected=doc.id;if(activeView!=='edit')setWorkspaceView('edit');render();return;}
     if(action.startsWith('field:') || action==='add'&&inspectorScope==='field'){
         if(mode!=='edit'){toast('Return to Edit to change the field.');return;}
@@ -625,6 +667,12 @@ document.addEventListener('click', async e => {
 
     if (action === 'close') {
         close();
+        return;
+    }
+    if(action==='drive:practice'||action==='drive:match'){
+        if(activeView!=='drive')return;
+        const next=action==='drive:match'?'match':'practice';
+        if(next!==driveMode||isReplay){driveMode=next;start();}
         return;
     }
     if(action==='restart-drive'){if(activeView==='drive'){keys.clear();virtual.clear();start();}return;}
@@ -694,12 +742,7 @@ document.addEventListener('click', async e => {
         render();
         return;
     }
-    if(action==='add-graph'&&graphMode==='states'){
-        const sub=doc.subsystems.find(s=>s.id===stateOwner);if(!sub)return;
-        if(sub.states!.length>=20){toast('A subsystem can have at most 20 states.');return;}
-        commit(d=>{const owner=d.subsystems.find(s=>s.id===sub.id)!;const state=addState(d,owner,currentState(owner));openStates[owner.id]=state.id;selected=owner.id;stateEdgeSelection='';});graph.fit();return;
-    }
-    if (action === 'add' || action === 'add-graph') {
+    if (action === 'add') {
         commit(d => { const s = { id: id(), name: 'New subsystem', position: [0, 0, .5] as Vec3, size: [.35, .35, .35] as Vec3, yaw: 0, capacity: 1, solid: true }; d.subsystems.push(s); d.layout[s.id] = nextNodePosition(d); selected = s.id; });
         requestAnimationFrame(() => graph.fit());
         return;
@@ -708,13 +751,10 @@ document.addEventListener('click', async e => {
         const sub = doc.subsystems.find(s => s.id === selected);
         if (!sub)
             return;
-        if (doc.surfaces.some(s => s.owner === sub.id && s.faces.includes(selectedFace))) {
-            toast('That face already belongs to a surface. Edit the existing group first.');
-            return;
-        }
-        commit(d => { const type = action.split(':')[1] as Surface['type']; const s = {...createAction(sub, type, selectedFace),stateId:currentState(sub).id}; d.surfaces.push(s); d.layout[s.id] = nextNodePosition(d); selected = s.id; });
+        assignFace(sub.id,selectedFace,action.split(':')[1] as Surface['type']);
         return;
     }
+    if(action==='remove-sub'&&doc.subsystems.some(s=>s.id===selected)){removeSelected();return;}
     if (action === 'delete') {
         removeSelected();
         return;
@@ -727,19 +767,13 @@ document.addEventListener('click', async e => {
         toast('Subsystem and states duplicated.');
         return;
     }
-    if(action==='connect'&&graphMode==='states'){toast('Drag a state output port onto another state to create a transition.');return;}
-    if (action === 'connect') {
-        select('@connect');
-        setPropertiesVisible(true);
-        return;
-    }
     if (action.startsWith('workspace:')) {
         if(action!=='workspace:edit')inspectorScope='robot';
         setWorkspaceView(action.slice(10) as WorkspaceView);
         return;
     }
     if (action.startsWith('transform:')) {
-        transformMode = action.slice(10) as 'translate' | 'scale';
+        transformMode = action.slice(10) as 'translate' | 'scale' | 'rotate';
         drawing = false;
         viewport?.setDrawing(false);
         viewport?.setTransformMode(transformMode);
@@ -762,14 +796,6 @@ document.addEventListener('click', async e => {
     }
     if (action === 'graph-fit') {
         graph.fit();
-        return;
-    }
-    if (action === 'graph-in') {
-        graph.zoomBy(1.2);
-        return;
-    }
-    if (action === 'graph-out') {
-        graph.zoomBy(1 / 1.2);
         return;
     }
     if (action === 'validation') {
@@ -942,6 +968,11 @@ function setPropertiesVisible(visible: boolean) {
 }
 function resumeDrive() {
     if (pendingPlay || mode === 'running') return;
+    if(!simulationDirty&&matchFinished()){
+        mode='paused';
+        render();
+        return;
+    }
     if (simulationDirty || !snapshot || !workerReady || snapshot.tick >= runLimit) {
         start();
         return;

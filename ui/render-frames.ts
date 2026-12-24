@@ -24,7 +24,8 @@ export function blendYaw(a: number, b: number, alpha: number) {
     return a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * alpha;
 }
 
-export function blendSubsystemYaw(a:number,b:number,alpha:number,sub?:Subsystem) {
+export function blendSubsystemYaw(a:number,b:number,alpha:number,sub?:Subsystem,stateId?:string) {
     // A bounded turret must travel inside its allowed interval, even across ±180°.
-    return isTurretMode(sub?.targetingMode) && (sub?.targetingFreedom ?? DEFAULT_TARGETING_FREEDOM)<2*Math.PI ? a+(b-a)*alpha : blendYaw(a,b,alpha);
+    const state=sub?.states?.find(t=>t.id===stateId);
+    return isTurretMode(state?.targetingMode??sub?.targetingMode) && (state?.targetingFreedom??sub?.targetingFreedom ?? DEFAULT_TARGETING_FREEDOM)<2*Math.PI ? a+(b-a)*alpha : blendYaw(a,b,alpha);
 }

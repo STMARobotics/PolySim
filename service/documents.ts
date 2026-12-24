@@ -7,7 +7,7 @@ import { HttpError } from './http';
 const identifier=z.string().min(1).max(100).regex(/^[A-Za-z0-9:_-]+$/).refine(v=>!['__proto__','constructor','prototype'].includes(v));
 const number=z.number().min(-1e6).max(1e6), vector=z.tuple([number,number,number]);
 const name=z.string().trim().min(1).max(100);
-const stateSchema=z.object({id:identifier,name,isDefault:z.boolean(),position:vector,size:vector,yaw:number,pitch:number,roll:number,capacity:number,ignoreCollision:z.boolean()});
+const stateSchema=z.object({capacities:z.record(identifier,z.int().min(0).max(100)).optional(),targetingMode:z.enum(TARGETING_MODES).optional(),targetingFreedom:z.number().min(0).max(2*Math.PI).optional(),id:identifier,name,isDefault:z.boolean(),position:vector,size:vector,yaw:number,pitch:number,roll:number,capacity:number,ignoreCollision:z.boolean()});
 const graphRoute=z.array(z.tuple([z.number().min(-9999).max(9999),z.number().min(-9999).max(9999)])).max(64).optional();
 const stateEdgeSchema=z.object({labelPosition:z.number().min(0).max(1).optional(),route:graphRoute,id:identifier,source:identifier,target:identifier,key:z.string().max(30),trigger:z.enum(TRIGGERS),duration:number});
 const types=z.array(z.string().min(1).max(32)).min(1).max(2);

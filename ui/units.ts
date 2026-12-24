@@ -3,7 +3,7 @@ import {snapMetres,HALF_INCH} from '../contracts/inch-grid';
 export function displayScale(path: string): number {
     if (inchProperty(path)) return 1 / .0254;
     if (path === 'basics.mass') return 1 / .45359237;
-    if (/\.(yaw|pitch|roll)$/.test(path) || path === 'sub.targetingFreedom' || path === 'basics.angularSpeed' || /^surface\.spin\.\d$/.test(path)) return 180 / Math.PI;
+    if (/\.(yaw|pitch|roll)$/.test(path) || (path === 'sub.targetingFreedom'||path==='state.targetingFreedom') || path === 'basics.angularSpeed' || /^surface\.spin\.\d$/.test(path)) return 180 / Math.PI;
     return 1;
 }
 export function displayValue(path: string, value: number): number {

@@ -1,3 +1,5 @@
+import {addChassis,box,colors,subsystemMesh} from './robot-mesh';
+import {faceStyle} from './face-style';
 import {snapPosition,snapMetres} from '../contracts/inch-grid';
 import {nearestActionFace,type FaceTarget} from './face-target';
 import {outputTrajectories} from './trajectory';
@@ -5,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { inventoryFraction, resizedDimensions } from './editor-model';
-import { stationCameraPosition, trackingFactor, configureEditOrbit, type DriverStation } from './camera-model';
+import { stationCameraPosition, trackingFactor, configureEditOrbit, anchorOrbit, orbitPoint, type DriverStation } from './camera-model';
 import { FACES, type RobotDocument, type Face, type Vec3 } from '../contracts/model';
 import {seasonFor} from '../seasons/registry';
 import {scoringPlanes} from '../simulation/field';
@@ -13,7 +15,7 @@ import type { Snapshot } from '../simulation/protocol';
 import { RenderProfile } from './render-profile';
 import { RenderFrames, blendYaw, blendSubsystemYaw } from './render-frames';
 import {pieceGeometry} from './piece-geometry';
-const colors = { intake: 0x398dff, outtake: 0xf44854, white: 0xe7edf0 };
+
 export class Viewport {
     scene = new THREE.Scene();
     renderer: THREE.WebGLRenderer;
@@ -24,6 +26,7 @@ export class Viewport {
     blocks = new THREE.Group();
     balls = new THREE.Group();
     private ray = new THREE.Raycaster();
+    private orbitAnchor?:()=>void;
     private pointer = new THREE.Vector2();
     private meshes = new Map<string, THREE.Mesh>();
     private frames = new RenderFrames();
@@ -55,6 +58,7 @@ export class Viewport {
     private down = [0, 0];
     private transformGesture = false;
     private transformStart?: {
+        rotation: THREE.Quaternion;
         position: Vec3;
         size: Vec3;
     };
@@ -81,7 +85,7 @@ export class Viewport {
     driver = false;
     editing = true;
     private profile = new RenderProfile();
-    constructor(private host: HTMLElement, private onSelect: (id: string, face?: Face) => void, private onDraw: (position: Vec3, size: Vec3) => void, private onGeometry: (id: string, position: Vec3, size: Vec3) => void) {
+    constructor(private host: HTMLElement, private onSelect: (id: string, face?: Face) => void, private onDraw: (position: Vec3, size: Vec3) => void, private onGeometry: (id: string, position: Vec3, size: Vec3, rotation?: Vec3) => void) {
         THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
         this.scene.background = new THREE.Color(0x0a172b);
         this.scene.fog = new THREE.Fog(0x0a172b, 20, 45);
@@ -94,7 +98,7 @@ export class Viewport {
         this.camera = new THREE.PerspectiveCamera(43, 1, 0.05, 100);
         this.camera.position.set(-6.5, -5.5, 4.8);
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-        configureEditOrbit(this.controls);
+        this.configureOrbit();
         this.controls.target.set(-1.4, 0, 0.25);
         this.controls.enableDamping = true;
         this.controls.maxPolarAngle = Math.PI - .01;
@@ -112,20 +116,27 @@ export class Viewport {
             this.transformGesture = true;
             const block = this.document?.subsystems.find(s => s.id === this.transform.object?.userData.id) ?? this.document?.field?.scoringElements.find(s=>s.id===this.transform.object?.userData.id) ?? this.document?.field?.sources.map(s=>({...s,size:[.12,.12,.12] as Vec3})).find(s=>s.id===this.transform.object?.userData.id);
             if (block)
-                this.transformStart = { position: [...block.position], size: [...block.size] };
+                this.transformStart = { rotation:this.transform.object!.quaternion.clone(), position: [...block.position], size: [...block.size] };
         });
         this.transform.addEventListener('objectChange',()=>{
             const object=this.transform.object,start=this.transformStart;if(!object||!start)return;
             if(this.transform.getMode()==='scale') {
                 const size=resizedDimensions(start.size,object.scale.toArray() as Vec3,object.userData.field?12:3);
                 object.scale.set(size[0]/start.size[0],size[1]/start.size[1],size[2]/start.size[2]);
-            } else object.position.set(...(object.userData.field ? object.position.toArray().map(v=>snapMetres(v,-50,50)) as Vec3 : snapPosition(object.position.toArray() as Vec3)));
+            } else if(this.transform.getMode()==='translate')object.position.set(...(object.userData.field ? object.position.toArray().map(v=>snapMetres(v,-50,50)) as Vec3 : snapPosition(object.position.toArray() as Vec3)));
         });
         this.transform.addEventListener('mouseUp', () => {
             const object = this.transform.object, start = this.transformStart;
             this.transformStart = undefined;
             if (!object || !start)
                 return;
+            if(this.transform.getMode()==='rotate'){
+                if(start.rotation.angleTo(object.quaternion)>1e-7){
+                    const angles=new THREE.Euler().setFromQuaternion(object.quaternion,'ZYX');
+                    this.onGeometry(object.userData.id,start.position,start.size,[angles.x,angles.y,angles.z]);
+                }
+                return;
+            }
             const position = (object.userData.field ? object.position.toArray().map(v=>snapMetres(v,-50,50)) as Vec3 : snapPosition(object.position.toArray() as Vec3));
             const size = resizedDimensions(start.size,object.scale.toArray() as Vec3,object.userData.field?12:3);
             if (position.some((n, i) => n !== start.position[i]) || size.some((n, i) => n !== start.size[i]))
@@ -154,7 +165,17 @@ export class Viewport {
         canvas.addEventListener('contextmenu', e => {
             e.preventDefault();
         });
+        canvas.addEventListener('wheel',()=>{this.orbitAnchor=undefined;},{capture:true,passive:true});
         canvas.addEventListener('pointerdown', e => {
+            this.orbitAnchor=undefined;
+            if(this.editing && !this.driver && this.controls.enabled && e.button===2 && !e.ctrlKey && !e.metaKey && !e.shiftKey){
+                this.camera.updateMatrixWorld();
+                this.coords(e);
+                const roots=[this.blocks,this.balls,this.fieldVisual];
+                if(this.fieldEditing)roots.push(this.scoringVisual);
+                const pivot=orbitPoint(this.ray,this.camera,this.controls.target,roots);
+                this.orbitAnchor=anchorOrbit(this.camera,this.controls.target,pivot);
+            }
             this.down = [e.clientX, e.clientY];
             if (this.drawing && e.button === 0) {
                 this.drawStart = this.ground(e);
@@ -217,13 +238,9 @@ export class Viewport {
             this.profile.frame(dt, performance.now() - renderStart, this.renderer.getPixelRatio(), host.clientWidth, host.clientHeight);
         });
     }
-    private box(x: number, y: number, z: number, sx: number, sy: number, sz: number, color: number, parent: THREE.Object3D = this.scene, opacity = 1) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color, roughness: .83, transparent: opacity < 1, opacity }));
-        m.position.set(x, y, z);
-        m.castShadow = true;
-        m.receiveShadow = true;
-        parent.add(m);
-        return m;
+    private configureOrbit(){
+        configureEditOrbit(this.controls);
+        this.controls.addEventListener('change',()=>this.orbitAnchor?.());
     }
     private label(text: string, x: number, y: number, z: number, size = .45, color = '#c8d8e3') {
         const canvas = document.createElement('canvas');
@@ -255,15 +272,16 @@ export class Viewport {
     private makeField() {
         const season=seasonFor(this.document?.seasonId ?? 'practice-balls');if(this.fieldSeason===season.id)return;this.fieldSeason=season.id;
         this.disposeGroup(this.fieldVisual);this.scene.add(this.fieldVisual,this.scoringVisual);
-        this.box(0,0,-.08,season.length,season.width,.16,0x203750,this.fieldVisual);
+        box(0,0,-.08,season.length,season.width,.16,0x203750,this.fieldVisual);
         const grid=new THREE.GridHelper(season.length,36,0x4b6c92,0x2b455f);grid.rotation.x=Math.PI/2;grid.position.z=.006;grid.scale.z=season.width/season.length;this.fieldVisual.add(grid);
-        for(const g of season.geometry){const mesh=this.box(...g.position,...g.size,g.color,this.fieldVisual);mesh.rotation.set(g.roll ?? 0,g.pitch ?? 0,g.yaw ?? 0,'ZYX');}
+        for(const g of season.geometry){const mesh=box(...g.position,...g.size,g.color,this.fieldVisual);mesh.rotation.set(g.roll ?? 0,g.pitch ?? 0,g.yaw ?? 0,'ZYX');}
         for(const [id,mesh] of this.pieceMeshes){this.balls.remove(mesh);mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();mesh.dispose();}this.pieceMeshes.clear();
         for(const type of season.pieceTypes){const mesh=new THREE.InstancedMesh(pieceGeometry(type),new THREE.MeshStandardMaterial({color:type.color,roughness:.7}),256);mesh.castShadow=true;mesh.frustumCulled=false;mesh.count=0;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);this.pieceMeshes.set(type.id,mesh);this.balls.add(mesh);}
         this.driverEye.set(...stationCameraPosition(this.station,season.length,season.width));
     }
     setFieldEditing(on:boolean){
-        if(on===this.fieldEditing)return;this.fieldEditing=on;
+        if(on===this.fieldEditing)return;
+        this.orbitAnchor=undefined;this.fieldEditing=on;
         if(on){const season=seasonFor(this.document?.seasonId ?? 'practice-balls');this.scopeCamera={position:this.camera.position.clone(),target:this.controls.target.clone()};this.controls.target.set(0,0,.5);this.camera.position.set(-season.length*.65,-season.width*1.1,season.length*.7);this.camera.lookAt(this.controls.target);this.controls.update();}
         else if(this.scopeCamera){if(!this.driver){this.camera.position.copy(this.scopeCamera.position);this.controls.target.copy(this.scopeCamera.target);this.controls.update();}this.scopeCamera=undefined;}
     }
@@ -303,43 +321,11 @@ export class Viewport {
         this.fillUniforms.clear();
         this.fillCaps.clear();
         this.selection = undefined;
-        const b = d.basics;
-        this.box(0, 0, b.height / 2, b.length, b.width, b.height, 0x263b50, this.blocks);
-        for (const y of [-1, 1])
-            this.box(0, y * (b.width / 2 + .035), .15, b.length + .08, .09, .18, 0x4581a3, this.blocks);
-        for (const x of [-1, 1])
-            this.box(x * (b.length / 2 + .035), 0, .15, .09, b.width + .08, .18, 0x4581a3, this.blocks);
-        for (const x of [-1, 1])
-            for (const y of [-1, 1]) {
-                const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.085, .085, .065, 16), new THREE.MeshStandardMaterial({ color: 0x101820, roughness: .9 }));
-                wheel.position.set(x * b.length * .35, y * b.width * .4, .075);
-                wheel.castShadow = true;
-                this.blocks.add(wheel);
-            }
+        addChassis(d,this.blocks);
         for (const s of d.subsystems) {
             const fill = { value: 0 };
             this.fillUniforms.set(s.id, fill);
-            const materials = FACES.map(f => {
-                const action = d.surfaces.find(a => a.owner === s.id && a.faces.includes(f));
-                const material = new THREE.MeshStandardMaterial({ color: action ? colors[action.type] : colors.white, roughness: .55, metalness: .08, transparent: !s.solid, opacity: !s.solid ? .8 : 1 });
-                material.onBeforeCompile = shader => {
-                    shader.uniforms.inventoryFill = fill;
-                    shader.uniforms.boxHeight = { value: s.size[2] };
-                    shader.vertexShader = 'varying float inventoryZ;\n' + shader.vertexShader;
-                    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ninventoryZ=position.z;');
-                    shader.fragmentShader = 'varying float inventoryZ; uniform float inventoryFill; uniform float boxHeight;\n' + shader.fragmentShader;
-                    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\nif(inventoryFill>0.0 && inventoryZ<=-boxHeight*0.5+boxHeight*inventoryFill){diffuseColor.rgb=vec3(1.0,0.78,0.02);diffuseColor.a=1.0;}');
-                };
-                material.customProgramCacheKey = () => 'polysim-inventory-v1';
-                return material;
-            });
-            const mesh = new THREE.Mesh(new THREE.BoxGeometry(...s.size), materials);
-            mesh.position.set(...s.position);
-            mesh.rotation.set(s.roll ?? 0,s.pitch ?? 0,s.yaw,'ZYX');
-            mesh.userData.baseSize=[...s.size];
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            mesh.userData.id = s.id;
+            const mesh = subsystemMesh(d,s,fill,this.driver);
             this.blocks.add(mesh);
             this.meshes.set(s.id, mesh);
             const cap = new THREE.Mesh(new THREE.PlaneGeometry(s.size[0], s.size[1]), new THREE.MeshStandardMaterial({ color: 0xffc705, roughness: .55, side: THREE.DoubleSide }));
@@ -423,7 +409,7 @@ export class Viewport {
         const highlight=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xffdc45,transparent:true,opacity:.6,depthWrite:false}));
         highlight.scale.set(...base);highlight.scale.setComponent(axis,.004);highlight.position.setComponent(axis,sign*(base[axis]/2+.003));mesh.add(highlight);this.actionHighlight=highlight;
     }
-    setTransformMode(mode: 'translate' | 'scale') { this.transform.setMode(mode); this.refreshTransform(); }
+    setTransformMode(mode: 'translate' | 'scale' | 'rotate') { this.transform.setMode(mode); this.refreshTransform(); }
     navigateKey(event: KeyboardEvent): boolean {
         if (!this.editing || this.driver) return false;
         const key = event.key.toLowerCase(), offset = this.camera.position.clone().sub(this.controls.target);
@@ -444,17 +430,19 @@ export class Viewport {
                 offset.setFromSpherical(spherical).applyQuaternion(q.invert());
             }
         } else return false;
+        this.orbitAnchor=undefined;
         this.camera.position.copy(this.controls.target).add(offset);
         this.camera.lookAt(this.controls.target);
         this.controls.update();
         return true;
     }
-    setEditing(on: boolean) { this.editing = on; this.refreshTransform(); }
+    setEditing(on: boolean) { if(!on)this.orbitAnchor=undefined; this.editing = on; this.refreshTransform(); }
     private refreshTransform() { this.transform.enabled = this.editing && !this.drawing && !this.driver && !this.assigningAction; this.transform.getHelper().visible = this.transform.enabled && !!this.transform.object; }
     private robotTarget() {
         this.aim.copy(this.robot.position); this.aim.z += this.robotAimHeight; return this.aim;
     }
     setDriveView(on: boolean, station: DriverStation = 2) {
+        if(on)this.orbitAnchor=undefined;
         const entering = on && !this.driver;
         if (entering) {
             this.editCamera = { position: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera instanceof THREE.PerspectiveCamera ? this.camera.fov : 43 };
@@ -494,13 +482,16 @@ export class Viewport {
         if(frame.subsystems) {
             this.frameGeometry=frame.subsystems.map(g=>{
                 const from=previous.subsystems?.find(s=>s.id===g.id) ?? g;
-                return {...g,position:g.position.map((v,i)=>from.position[i]+(v-from.position[i])*alpha) as Vec3,size:g.size.map((v,i)=>from.size[i]+(v-from.size[i])*alpha) as Vec3,yaw:blendSubsystemYaw(from.yaw,g.yaw,alpha,this.document?.subsystems.find(s=>s.id===g.id)),pitch:blendYaw(from.pitch,g.pitch,alpha),roll:blendYaw(from.roll,g.roll,alpha)};
+                return {...g,position:g.position.map((v,i)=>from.position[i]+(v-from.position[i])*alpha) as Vec3,size:g.size.map((v,i)=>from.size[i]+(v-from.size[i])*alpha) as Vec3,yaw:blendSubsystemYaw(from.yaw,g.yaw,alpha,this.document?.subsystems.find(s=>s.id===g.id),g.stateId),pitch:blendYaw(from.pitch,g.pitch,alpha),roll:blendYaw(from.roll,g.roll,alpha)};
             });
             for(const g of this.frameGeometry) {
                 const mesh=this.meshes.get(g.id);if(!mesh)continue;
                 mesh.position.set(...g.position);const base=mesh.userData.baseSize as Vec3;mesh.scale.set(g.size[0]/base[0],g.size[1]/base[1],g.size[2]/base[2]);mesh.rotation.set(g.roll,g.pitch,g.yaw,'ZYX');
                 for(const [i,material] of (mesh.material as THREE.MeshStandardMaterial[]).entries()) {
-                    const action=this.document?.surfaces.find(a=>a.owner===g.id && (!a.stateId||a.stateId===g.stateId) && a.faces.includes(FACES[i]));material.color.setHex(action?colors[action.type]:colors.white);if(material.transparent===g.solid){material.transparent=!g.solid;material.needsUpdate=true;}material.opacity=g.solid?1:.8;
+                    const style=faceStyle(this.document!.surfaces,g.id,FACES[i],g.stateId);
+                    material.color.setHex(colors[style]);
+                    material.userData.striped.value=style==='both';
+                    if(material.transparent===g.solid){material.transparent=!g.solid;material.needsUpdate=true;}material.opacity=g.solid?1:.8;
                 }
             }
             this.previewArc();
@@ -545,6 +536,8 @@ export class Viewport {
         }
         this.camera.up.set(0, 0, 1);
         this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+        this.orbitAnchor=undefined;
+        this.configureOrbit();
         this.transform.camera = this.camera;
         this.controls.target.copy(target);
         this.controls.enableDamping = true;
@@ -554,6 +547,7 @@ export class Viewport {
         this.resize();
     }
     frame() {
+        this.orbitAnchor=undefined;
         const mesh = this.meshes.get(this.selected);
         const center = mesh ? mesh.getWorldPosition(new THREE.Vector3()) : this.robot.position.clone();
         this.controls.target.copy(center);
@@ -586,7 +580,7 @@ export class Viewport {
     private updateGhost(end: THREE.Vector3) {
         const start = this.drawStart!;
         if (!this.ghost)
-            this.ghost = this.box(0, 0, .45, .1, .1, .35, 0xf1bb64, this.scene, .4);
+            this.ghost = box(0, 0, .45, .1, .1, .35, 0xf1bb64, this.scene, .4);
         this.ghost.position.set((start.x + end.x) / 2, (start.y + end.y) / 2, .45);
         this.ghost.scale.set(Math.max(.1, Math.abs(end.x - start.x)) / .1, Math.max(.1, Math.abs(end.y - start.y)) / .1, 1);
     }

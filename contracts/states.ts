@@ -1,3 +1,4 @@
+import {pieceTypesFor} from '../seasons/registry';
 import {clone,id,type RobotDocument,type Subsystem,type SubsystemState} from './model';
 import {DEFAULT_TARGETING_FREEDOM} from './targeting';
 export function stateName(value:string) {
@@ -5,10 +6,19 @@ export function stateName(value:string) {
     return `${(!base || /^state$/i.test(base) ? 'Untitled' : base).slice(0,94).trimEnd()} State`;
 }
 export function ensureStates(d:RobotDocument) {
+    const types=pieceTypesFor(d);
     for(const sub of d.subsystems) {
         sub.targetingMode ??='manual';sub.targetingFreedom ??=DEFAULT_TARGETING_FREEDOM;
-        if(!sub.states) sub.states=[{id:`${sub.id}:default`,name:'Default State',isDefault:true,position:[...sub.position],size:[...sub.size],yaw:sub.yaw,pitch:sub.pitch ?? 0,roll:sub.roll ?? 0,capacity:sub.capacity,ignoreCollision:!sub.solid}];
-        for(const state of sub.states)state.name=stateName(state.name);
+        if(!sub.states) sub.states=[{id:`${sub.id}:default`,name:'Starting State',isDefault:true,position:[...sub.position],size:[...sub.size],yaw:sub.yaw,pitch:sub.pitch ?? 0,roll:sub.roll ?? 0,capacity:sub.capacity,ignoreCollision:!sub.solid}];
+        if(sub.states[0]?.name==='Default State' && sub.states[0].id===sub.id+':default')sub.states[0].name='Starting State';
+        for(const state of sub.states){
+            state.name=stateName(state.name);
+            if(types.length>1){
+                state.capacities??=Object.fromEntries(types.map(p=>[p.id,state.capacity]));
+                state.capacity=Object.values(state.capacities).reduce((total,n)=>total+n,0);
+            }
+        }
+        if(types.length>1)sub.capacity=sub.states.find(s=>s.isDefault)?.capacity??sub.capacity;
         sub.stateTransitions ??=[];sub.stateLayout ??={};
         for(const surface of d.surfaces.filter(s=>s.owner===sub.id))surface.stateId ??=sub.states.find(s=>s.isDefault)?.id;
     }
@@ -56,5 +66,6 @@ export const easeState=(t:number)=>{const v=Math.max(0,Math.min(1,t));return v*v
 export const blendAngle=(a:number,b:number,t:number)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*t;
 export function blendState(a:SubsystemState,b:SubsystemState,t:number):SubsystemState {
     const f=easeState(t);
-    return {...a,position:a.position.map((v,i)=>v+(b.position[i]-v)*f) as typeof a.position,size:a.size.map((v,i)=>v+(b.size[i]-v)*f) as typeof a.size,yaw:blendAngle(a.yaw,b.yaw,f),pitch:blendAngle(a.pitch,b.pitch,f),roll:blendAngle(a.roll,b.roll,f),capacity:Math.min(a.capacity,b.capacity)};
+    const capacities=a.capacities&&b.capacities?Object.fromEntries(Object.entries(a.capacities).map(([key,n])=>[key,Math.min(n,b.capacities![key])])):undefined;
+    return {...a,capacities,position:a.position.map((v,i)=>v+(b.position[i]-v)*f) as typeof a.position,size:a.size.map((v,i)=>v+(b.size[i]-v)*f) as typeof a.size,yaw:blendAngle(a.yaw,b.yaw,f),pitch:blendAngle(a.pitch,b.pitch,f),roll:blendAngle(a.roll,b.roll,f),capacity:capacities?Object.values(capacities).reduce((total,n)=>total+n,0):Math.min(a.capacity,b.capacity)};
 }

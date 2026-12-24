@@ -1,3 +1,4 @@
+import {drivetrain,gearFor} from './drivetrain';
 import type {RobotDocument,Vec3} from './model';
 export const INCH=.0254, HALF_INCH=INCH/2;
 // Clamp integer grid coordinates, not metric values, so bounds remain on the grid.
@@ -9,7 +10,8 @@ export function snapMetres(value:number,min=-Infinity,max=Infinity) {
 export const snapPosition=(value:Vec3)=>value.map(v=>snapMetres(v,-5,5)) as Vec3;
 export const snapSize=(value:Vec3)=>value.map(v=>snapMetres(v,HALF_INCH,3)) as Vec3;
 export function snapDocumentInches(d:RobotDocument) {
-    for(const key of ['length','width','height','wheelDiameter'] as const)d.basics[key]=snapMetres(d.basics[key],HALF_INCH,3);
+    for(const key of ['length','width','height'] as const)d.basics[key]=snapMetres(d.basics[key],HALF_INCH,3);
+    Object.assign(d.basics,drivetrain(gearFor(d.basics.reduction),d.basics.length,d.basics.width));
     for(const sub of d.subsystems) {
         sub.position=snapPosition(sub.position);sub.size=snapSize(sub.size);
         for(const state of sub.states ?? []) {state.position=snapPosition(state.position);state.size=snapSize(state.size);}

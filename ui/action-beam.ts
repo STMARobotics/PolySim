@@ -1,7 +1,7 @@
 import {beamGeometry,type Point} from './action-beam-model';
 import type {FaceTarget} from './face-target';
 export class ActionBeam {
-    constructor(root:HTMLElement,private editable:()=>boolean,private target:(x:number,y:number)=>FaceTarget|undefined,private highlight:(target?:FaceTarget)=>void,private dragging:(on:boolean)=>void,private assign:(target:FaceTarget,type:'intake'|'outtake'|'score')=>void) {
+    constructor(root:HTMLElement,private editable:()=>boolean,private target:(x:number,y:number,type:'intake'|'outtake'|'score')=>FaceTarget|undefined,private highlight:(target?:FaceTarget)=>void,private dragging:(on:boolean)=>void,private assign:(target:FaceTarget,type:'intake'|'outtake'|'score')=>void) {
         root.addEventListener('pointerdown',event=>{
             const button=(event.target as Element).closest<HTMLButtonElement>('[data-drag-action]');
             if(!button||button.disabled||event.button!==0||!this.editable())return;
@@ -19,7 +19,7 @@ export class ActionBeam {
         button.setPointerCapture(event.pointerId);
         const move=(e:PointerEvent)=>{
             if(e.pointerId!==event.pointerId)return;
-            current=this.target(e.clientX,e.clientY);this.highlight(current);
+            current=this.target(e.clientX,e.clientY,type);this.highlight(current);
             const end:Point=current?.screen ?? [e.clientX,e.clientY],geometry=beamGeometry(start,end);
             svg.setAttribute('viewBox',`0 0 ${innerWidth} ${innerHeight}`);gradient.setAttribute('x1',String(start[0]));gradient.setAttribute('y1',String(start[1]));gradient.setAttribute('x2',String(end[0]));gradient.setAttribute('y2',String(end[1]));
             glow.setAttribute('d',geometry.path);core.setAttribute('d',geometry.path);ribbon.setAttribute('d',geometry.ribbon);tip.setAttribute('cx',String(end[0]));tip.setAttribute('cy',String(end[1]));overlay.classList.toggle('snapped',!!current);

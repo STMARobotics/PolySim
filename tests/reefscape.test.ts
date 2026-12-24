@@ -1,3 +1,4 @@
+import {StateEngine} from '../simulation/states';
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {createSeasonRobot,seasonFor} from '../seasons/registry';
@@ -35,8 +36,8 @@ test('travel graph provides separate Coral/Algae entry and exit ports while stat
  d.surfaces[0].accepts=['algae'];assert.equal(nodePorts(d,'intake').outputs[0].color,ports.outputs[1].color);
 });
 
-test('typed transfers only move their game piece type and share subsystem capacity',()=>{
- const d=createSeasonRobot('reefscape-2025');d.subsystems[0].capacity=2;
+test('typed transfers only move their game piece type and enforce separate capacities',()=>{
+ const d=createSeasonRobot('reefscape-2025');d.subsystems[0].capacity=1;
  for(const e of d.edges.filter(e=>e.source==='collector'&&e.target==='hopper'))Object.assign(e,{duration:.025,key:e.pieceType==='coral'?'c':'a'});
  const graph=new GraphEngine(d);assert.ok(graph.capture('c','intake',0,'coral'));assert.ok(graph.capture('a','intake',0,'algae'));assert.equal(graph.capture('extra','intake',0,'algae'),false);
  graph.tick(1,new Set(['c']),new Set());assert.ok(graph.tokens.get('c')!.flight);assert.equal(graph.tokens.get('a')!.flight,undefined);
@@ -129,4 +130,24 @@ test('automatic targeting chooses a scoring target compatible with the activated
   sim.targeting.update({x:0,y:0,yaw:0},{x:0,y:0,omega:0},new Set(['a']),new Set());assert.ok(sim.document.subsystems[2].yaw<0);
   sim.targeting.update({x:0,y:0,yaw:0},{x:0,y:0,omega:0},new Set(['c']),new Set());assert.ok(sim.document.subsystems[2].yaw>0);
  }finally{sim.free();}
+});
+
+test('a state cannot swap occupied Coral slots for empty Algae slots',()=>{
+ const d=ensureStates(createSeasonRobot('reefscape-2025')),sub=d.subsystems[0],from=sub.states![0];
+ from.capacities={coral:2,algae:1};
+ const to=addState(d,sub,from);
+ to.capacities={coral:1,algae:2};
+ sub.stateTransitions!.push({id:'swap',source:from.id,target:to.id,key:'x',trigger:'press',duration:0});
+ syncSurfaceLinks(ensureStates(d));
+ assert.equal(documentInput(d).runnable,true);
+ const states=new StateEngine(d),graph=new GraphEngine(d),press=new Set(['x']);
+ assert.ok(graph.capture('c1','intake',0,'coral'));
+ assert.ok(graph.capture('c2','intake',0,'coral'));
+ assert.equal(states.tick(1,press,press,graph).length,1);
+ assert.equal(states.current.get(sub.id),from.id);
+ graph.tokens.delete('c2');
+ assert.deepEqual(states.tick(2,press,press,graph),[]);
+ assert.equal(states.current.get(sub.id),to.id);
+ assert.equal(graph.available(sub.id,'coral'),false);
+ assert.equal(graph.available(sub.id,'algae'),true);
 });

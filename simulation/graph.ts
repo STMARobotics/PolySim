@@ -24,6 +24,8 @@ export interface EdgeMetric {
     emptyTicks: number;
 }
 export class GraphEngine {
+    private limits=new Map<string,Record<string,number>>();
+    private firstType:string;
     tokens = new Map<string, Token>();
     metrics: Record<string, EdgeMetric> = {};
     private transfers: Edge[];
@@ -31,6 +33,12 @@ export class GraphEngine {
     private nextBatch = new Map<string, number>();
     constructor(public document: RobotDocument) {
         this.document = syncSurfaceLinks(clone(document));
+        const types=pieceTypesFor(document);
+        this.firstType=types[0].id;
+        for(const sub of this.document.subsystems){
+            const state=sub.states?.find(t=>t.isDefault);
+            this.limits.set(sub.id,state?.capacities??Object.fromEntries(types.map(t=>[t.id,state?.capacity??sub.capacity])));
+        }
         this.transfers = this.document.edges.filter(e => surfaceForEdge(this.document, e)?.type !== 'intake').sort((a,b) => b.priority - a.priority || a.id.localeCompare(b.id));
         for (const e of this.document.edges) {
             this.metrics[e.id] = { deliveries: 0, busyTicks: 0, capacityTicks: 0, inputTicks: 0, emptyTicks: 0 };
@@ -42,10 +50,28 @@ export class GraphEngine {
     transition(surfaceId: string,pieceType=pieceTypesFor(this.document)[0].id) { return this.links.get(surfaceId+':'+pieceType)!; }
     owned(owner: string) { return [...this.tokens.values()].filter(t => t.owner === owner).length; }
     reserved(owner: string) { return [...this.tokens.values()].filter(t => t.flight?.owner === owner && t.owner !== owner).length; }
-    available(owner: string) { return this.owned(owner) + this.reserved(owner) < (this.document.subsystems.find(s => s.id === owner)?.capacity ?? 0); }
+    setLimits(owner:string,capacity:number,capacities?:Record<string,number>){
+        if(capacities)this.limits.set(owner,capacities);
+        else this.limits.get(owner)![this.firstType]=capacity;
+    }
+    private used(owner:string,type:string){
+        let count=0;
+        for(const token of this.tokens.values()){
+            if((token.pieceType??this.firstType)===type && (token.owner===owner||token.flight?.owner===owner))count++;
+        }
+        return count;
+    }
+    available(owner:string,type=this.firstType){
+        return this.used(owner,type)<(this.limits.get(owner)?.[type]??0);
+    }
+    fits(owner:string,capacity:number,capacities?:Record<string,number>){
+        if(!capacities)return this.used(owner,this.firstType)<=capacity;
+        for(const type in capacities)if(this.used(owner,type)>capacities[type])return false;
+        return true;
+    }
     capture(id: string, surfaceId: string, tick: number,pieceType=pieceTypesFor(this.document)[0].id): boolean {
         const surface = this.document.surfaces.find(s => s.id === surfaceId && s.type === 'intake'), link = this.transition(surfaceId,pieceType);
-        if (!surface || !link || this.tokens.has(id) || !this.available(surface.owner)) return false;
+        if (!surface || !link || this.tokens.has(id) || !this.available(surface.owner,pieceType)) return false;
         const token: Token = {id,pieceType,node: link.duration === 0 ? surface.owner : surface.id, owner: surface.owner, arrived: tick, captured: tick};
         if (link.duration > 0) {
             token.flight = {edge:link.id,target:surface.owner,owner:surface.owner,start:tick,end:tick+ticksFor(link.duration)};
@@ -83,7 +109,7 @@ export class GraphEngine {
             let started = 0;
             for (const token of candidates) {
                 const owner = ownerOf(this.document, e.target)!;
-                if (token.owner !== owner && !this.available(owner)) { m.capacityTicks++; continue; }
+                if (token.owner !== owner && !this.available(owner,token.pieceType)) { m.capacityTicks++; continue; }
                 if (e.duration === 0) {
                     token.node=e.target;token.owner=owner;token.arrived=tick;m.deliveries++;
                 } else token.flight = { edge: e.id, target: e.target, owner, start: tick, end: tick + ticksFor(e.duration) };
@@ -95,7 +121,7 @@ export class GraphEngine {
     }
     snapshot() { return [...this.tokens.values()].map(t => structuredClone(t)); }
     assertInvariants() {
-        for (const s of this.document.subsystems) if (this.owned(s.id) + this.reserved(s.id) > s.capacity) throw Error(`Capacity violated: ${s.name}`);
+        for (const s of this.document.subsystems) if (!this.fits(s.id,s.capacity,this.limits.get(s.id))) throw Error(`Capacity violated: ${s.name}`);
         for (const t of this.tokens.values()) if (!ownerOf(this.document, t.node)) throw Error('Orphan token');
     }
     throughput(edge: string, tick: number) { return this.metrics[edge].deliveries / Math.max(DT, tick * DT); }

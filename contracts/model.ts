@@ -14,6 +14,9 @@ export type Vec3 = [
 export type Face = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
 export const FACES: Face[] = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'];
 export interface SubsystemState {
+    capacities?: Record<string,number>;
+    targetingMode?: TargetingMode;
+    targetingFreedom?: number;
     id: string; name: string; isDefault: boolean;
     position: Vec3; size: Vec3; yaw: number; pitch: number; roll: number;
     capacity: number; ignoreCollision: boolean;
@@ -143,6 +146,13 @@ export function validConnection(d: RobotDocument, source: string, target: string
     const sa = d.surfaces.find(s => s.id === source), sb = d.surfaces.find(s => s.id === target);
     return !!((a && b) || (sa?.type === 'intake' && b?.id === sa.owner) || (a && sb?.type === 'outtake' && sb.owner === a.id));
 }
+function validCapacities(d:RobotDocument,state:SubsystemState){
+    const limits=state.capacities,types=pieceTypesFor(d);
+    if(limits===undefined)return Number.isInteger(state.capacity)&&state.capacity>=1&&state.capacity<=100;
+    return types.length>1 && !!limits && typeof limits==='object' && !Array.isArray(limits)
+        && Object.keys(limits).length===types.length
+        && types.every(({id})=>Number.isInteger(limits[id])&&limits[id]>=0&&limits[id]<=100);
+}
 export function validate(d: RobotDocument): Issue[] {
     const issues: Issue[] = [], error = (object: string, message: string) => issues.push({ level: 'error', object, message });
     const positive = (object: string, name: string, n: number, max = 1000) => {
@@ -174,8 +184,8 @@ export function validate(d: RobotDocument): Issue[] {
         s.size.forEach(n => positive(s.id, 'Dimension', n, 3));
         if (!s.position.every(n => Number.isFinite(n) && Math.abs(n) <= 5) || !Number.isFinite(s.yaw))
             error(s.id, 'Position or rotation is invalid.');
-        if (!Number.isInteger(s.capacity) || s.capacity < 1 || s.capacity > 100)
-            error(s.id, 'Capacity must be an integer from 1 to 100.');
+        if (!Number.isInteger(s.capacity) || s.capacity < (s.states?.some(t=>t.capacities)?0:1) || s.capacity > (s.states?.some(t=>t.capacities)?100*pieceTypesFor(d).length:100))
+            error(s.id, 'Invalid subsystem capacity.');
         if (!d.edges.some(e => e.source === s.id))
             issues.push({ level: 'warning', object: s.id, message: `${s.name} has no outgoing route.` });
     }
@@ -183,9 +193,11 @@ export function validate(d: RobotDocument): Issue[] {
         if (!sub.states) continue;
         if (!sub.states.length || sub.states.length>20 || sub.states.filter(s=>s.isDefault).length!==1) error(sub.id,'Exactly one default state is required per subsystem (maximum 20 states).');
         for (const state of sub.states) {
+            if (state.targetingMode!==undefined&&!TARGETING_MODES.includes(state.targetingMode))error(state.id,'Unknown targeting mode.');
+            if (state.targetingFreedom!==undefined&&(!Number.isFinite(state.targetingFreedom)||state.targetingFreedom<0||state.targetingFreedom>2*Math.PI))error(state.id,'Invalid targeting range.');
             if (used.has(state.id) || !state.id || !state.name.trim() || state.name.length>100) error(sub.id,'State IDs and names must be valid and unique.');
             used.add(state.id);
-            if (![...state.position,...state.size,state.yaw,state.pitch,state.roll].every(Number.isFinite) || state.position.some(n=>Math.abs(n)>5) || state.size.some(n=>n<=0||n>3) || !Number.isInteger(state.capacity) || state.capacity<1 || state.capacity>100) error(state.id,'State geometry or capacity is invalid.');
+            if (![...state.position,...state.size,state.yaw,state.pitch,state.roll].every(Number.isFinite) || state.position.some(n=>Math.abs(n)>5) || state.size.some(n=>n<=0||n>3) || !validCapacities(d,state)) error(state.id,'State geometry or capacity is invalid.');
         }
         if ((sub.stateTransitions?.length ?? 0)>100) error(sub.id,'At most 100 state transitions are allowed per subsystem.');
         const bindings=new Set<string>();
@@ -205,9 +217,9 @@ export function validate(d: RobotDocument): Issue[] {
         if (!s.faces.length)
             error(s.id, 'Assign at least one face.');
         for (const face of s.faces) {
-            const key = `${s.owner}:${s.stateId ?? "legacy"}:${face}`;
+            const key = `${s.owner}:${s.stateId ?? "legacy"}:${s.type}:${face}`;
             if (!FACES.includes(face) || assigned.has(key))
-                error(s.id, 'A face must be valid and assigned only once.');
+                error(s.id, 'Each face can have one intake and one outtake.');
             assigned.add(key);
         }
         positive(s.id, 'Action interval', s.interval, 60);
@@ -263,7 +275,7 @@ export function parseDocument(raw: unknown): RobotDocument {
         if ((sub.targetingMode!==undefined && !TARGETING_MODES.includes(sub.targetingMode)) || (sub.targetingFreedom!==undefined && (!Number.isFinite(sub.targetingFreedom) || sub.targetingFreedom<0 || sub.targetingFreedom>2*Math.PI))) throw Error('Malformed subsystem targeting settings.');
         if (sub.states !== undefined) {
             if (!Array.isArray(sub.states) || !sub.states.length || sub.states.length>20 || sub.states.filter(s=>s?.isDefault===true).length!==1) throw Error('Exactly one default state is required per subsystem.');
-            for (const state of sub.states) if (!state || typeof state.id!=='string' || typeof state.name!=='string' || typeof state.isDefault!=='boolean' || typeof state.ignoreCollision!=='boolean' || !vector(state.position) || !vector(state.size) || !['yaw','pitch','roll','capacity'].every(k=>typeof (state as any)[k]==='number')) throw Error('Malformed subsystem state.');
+            for (const state of sub.states) if (!state || !validCapacities(x as RobotDocument,state) || (state.targetingMode!==undefined&&!TARGETING_MODES.includes(state.targetingMode)) || (state.targetingFreedom!==undefined&&(!Number.isFinite(state.targetingFreedom)||state.targetingFreedom<0||state.targetingFreedom>2*Math.PI)) || typeof state.id!=='string' || typeof state.name!=='string' || typeof state.isDefault!=='boolean' || typeof state.ignoreCollision!=='boolean' || !vector(state.position) || !vector(state.size) || !['yaw','pitch','roll','capacity'].every(k=>typeof (state as any)[k]==='number')) throw Error('Malformed subsystem state.');
         }
         if (sub.stateTransitions!==undefined && (!Array.isArray(sub.stateTransitions) || sub.stateTransitions.length>100 || sub.stateTransitions.some(e=>!e || !['id','source','target','key','trigger'].every(k=>typeof (e as any)[k]==='string') || typeof e.duration!=='number'))) throw Error('Malformed state transitions.');
         for(const position of Object.values(sub.stateLayout ?? {})) if (!Array.isArray(position) || position.length!==2 || !position.every(n=>Number.isFinite(n)&&Math.abs(n)<10000)) throw Error('Malformed state graph layout.');

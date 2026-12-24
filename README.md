@@ -6,11 +6,11 @@ The hosted build uses Google Workspace login, API Gateway, Node.js 24 Lambdas, D
 
 ## Season and field editing (0.13)
 
-Use the library's **Season** selector when creating a robot. A saved robot stays tied to that season. In Edit, click **Robot** or **Field** in the existing inspector header. Field mode edits scoring receivers and human-player release settings; fixed obstacles remain defined in the trusted season fixture. No field geometry editor is exposed.
+Use the library's **Season** selector when creating a robot. A saved robot stays tied to that season. The **Field** tab in Edit is visible only to the signed-in account zack.osowski@stmarobotics.org. Offline sessions show only **Robot**. This controls tab visibility only. Field mode edits scoring receivers and human-player release settings; fixed obstacles remain defined in the trusted season fixture. No field geometry editor is exposed.
 
 Scoring elements are oriented rectangular boxes with points per piece, capacity, accepted game-piece types and assigned scoring faces. Drag **Scoring surface** onto a free box face, then tune its accepted types. A compatible physical piece touching an assigned face is removed from free physics, retained in that receiver's inventory and scored once. Full receivers stop consuming pieces. Boxes fill yellow from the bottom as inventory grows. Receiver and release settings save with the robot revision.
 
-REEFSCAPE includes Coral and Algae. Every subsystem has one entry and exit port per type. Action rectangles show an exit port per accepted type; outtakes also have corresponding owner input ports. Choose accepted types in the action inspector. Routes carry one type, retain separate timing/bindings, and share subsystem capacity. Matching types are required when drawing connections. The States graph keeps its existing single-port layout.
+REEFSCAPE includes Coral and Algae. Every subsystem has one entry and exit port per type. Action rectangles show an exit port per accepted type; outtakes also have corresponding owner input ports. Choose accepted types in the action inspector. Each route carries one type and has its own timing and binding. Each state limits Coral and Algae separately, including incoming reservations. Older robots start with their previous limit for each type. Matching types are required when drawing connections. The States graph keeps its existing single-port layout.
 
 Four default Coral station releases use **Proximity** mode. Each has a robot-distance threshold and cooldown while in range; **Continuous** mode uses its cooldown regardless of proximity. Releases can be enabled/disabled and their piece type, position and velocity tuned. Source IDs and physics replay are deterministic; Drive Restart resets field inventories and releases.
 
@@ -81,16 +81,22 @@ To generate the server-free single-file version from source, run `npm run standa
 
 The interface uses **Geo** for navigation, tools and structural headings and **Mona Sans** for normal-case property labels, inputs and graph details. Dark surfaces balance red, yellow and blue accents. Both fonts are bundled offline.
 
-Opening **Drive** starts play automatically. Leaving Drive pauses the simulation, and returning resumes it. Design changes start a fresh practice session. File-based playback uses the same physics engine in the page. HTTP playback prefers a worker and falls back automatically if worker startup is blocked. Initialization failures restore editable controls.
+Opening **Drive** starts play automatically. Leaving Drive pauses the simulation, and returning resumes it. **Practice** has unlimited time. **Match** counts down from 2:30 and holds the final score at zero time. Switching modes, choosing **Restart**, or changing the design starts a fresh run in the selected mode. File-based playback uses the same physics engine in the page. HTTP playback prefers a worker and falls back automatically if worker startup is blocked. Initialization failures restore editable controls.
 
 Linear measurements accept only multiples of 0.5 inch. Typed values round to the nearest half inch when applied, and 3D move/resize handles snap to the same grid. Opening or importing a design rounds its editable geometry to this grid; existing backup files remain untouched. Linear speeds and acceleration use m/s and m/s². Mass uses pounds, angles use degrees, and time uses seconds. Documents and physics retain SI units internally.
 
 The prepared offline ZIP contains built assets, the small dependency-free Node server, a Windows launcher and these instructions. Unzip it before launching; it does not require `npm install`. Node itself is not bundled.
 
+## Robot Properties
+
+New chassis dimensions are 30 × 30 × 5 inches. The drivetrain uses 4-inch wheels and a Kraken X60 with FOC at 5,800 rpm. R1 (7.03:1), R2 (6.03:1) and R3 (5.27:1) use 14.4, 16.8 and 19.2 ft/s respectively. R1 is the default. Linear acceleration is estimated as 3 m/s² times the selected reduction divided by 7.03. Maximum turn speed uses the wheel speed and the distance from chassis center to corner. Opening a legacy design maps its reduction to the nearest preset.
+
+The transform table shows position and dimensions in inches and rotation in degrees. X, Y and Z rotations correspond to roll, pitch and yaw. Within a state, a face may have one intake and one outtake. Shared faces have diagonal blue and red stripes.
+
 ## First test
 
-1. **Edit** places the 3D editor beside the inspector on the right. **Hide** expands the view; **Inspector** restores the pane. Select a box and drag its **Move** or **Resize** handles, or enter inch measurements directly.
-2. **Graph** keeps the same inspector on the right. Select modules or connections to edit their properties. Subsystems are square; actions are rectangular. Each module shows type, name and capacity. Action/owner links are permanent and default to instant. Select a transition to edit its key, trigger and travel time. Action surfaces have no key bindings.
+1. **Edit** places the 3D editor beside the inspector on the right. **Hide** expands the view; **Inspector** restores the pane. Select a box and drag its **Move**, **Resize** or **Rotate** handles, or enter inch measurements directly.
+2. **Graph** keeps the same inspector on the right. Select modules or connections to edit their properties. Subsystems are square; actions are rectangular. The States graph shows each state's capacity for each game piece type. Action/owner links are permanent and default to instant. Select a transition to edit its key, trigger and travel time. Action surfaces have no key bindings.
 3. Drag an output port onto a destination input/node to connect it. Drag cards to rearrange them. New modules receive staggered positions. Scroll to zoom, drag empty space to pan, or choose **Fit**.
 4. Open **Drive** and play immediately. Hold **WASD** to translate and **Left/Right Arrow** to rotate. The sample uses **I** for intake/collector transfer, **J** to feed and **K** to launch. Choose station **1**, **2** or **3** for a fixed eye-height view that smoothly tracks the robot. Mouse action buttons and basic gamepad controls also work.
 5. Leaving Drive pauses play. Returning resumes it; edits begin a fresh session. Focus loss also pauses play, and returning focus to Drive resumes it. There are no start/stop controls in the header.
@@ -98,11 +104,11 @@ The prepared offline ZIP contains built assets, the small dependency-free Node s
 
 Outtake surfaces include **Units X** and **Units Y** under Launch configuration. X controls columns across the release face and Y controls rows up the face. A 4 × 1 grid releases up to four ready pieces in one tick, spaced one game-piece diameter plus clearance apart. A 2 × 2 grid uses two rows. Partial batches are centered; blocked cells retain their pieces. The entire batch shares the surface interval and its transition's trigger. Old robots default to 1 × 1. Pieces must be ready in the owner subsystem (ordinary subsystem transfers still apply), and the owner's capacity still applies.
 
-Edit uses [Onshape-style navigation](https://cad.onshape.com/help/Content/View/view_navigation_and_the_view_cube.htm): right-drag orbits, middle-drag or Ctrl+right-drag pans, and the wheel zooms toward the pointer. Left-click selects and left-drag operates handles. In Edit, arrows rotate the camera 15 degrees; Shift uses 90 degrees, Ctrl uses 5 degrees, Ctrl+Shift+arrows pans, and Z/Shift+Z zooms out/in. In Drive, Left/Right Arrow rotates the robot and the fixed camera remains locked. The Drive HUD shows pickups and score without a timer.
+Edit uses [Onshape-style navigation](https://cad.onshape.com/help/Content/View/view_navigation_and_the_view_cube.htm): right-drag orbits around the 3D point under the pointer at the start of the drag, middle-drag or Ctrl+right-drag pans, and the wheel zooms toward the pointer. Over empty space, orbit uses the current focus depth. Left-click selects and left-drag operates handles. In Edit, arrows rotate the camera 15 degrees; Shift uses 90 degrees, Ctrl uses 5 degrees, Ctrl+Shift+arrows pans, and Z/Shift+Z zooms out/in. In Drive, Left/Right Arrow rotates the robot and the fixed camera remains locked. The Drive HUD shows pickups and score without a timer.
 
 In Practice Lab, the raised blue basket is a one-point target. Launch speed/direction must match your release location. Dotted trajectories preview every active outtake and every configured output grid cell, including rotated subsystems and every release face. They do not include inherited robot/actuator motion or collisions.
 
-**Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Use **Export JSON** for backups or transfer between browsers/devices. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
+**Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Find **Import** and **Export JSON** in **Library**. Use **Export JSON** for backups or transfer between browsers/devices. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
 
 ## Source structure
 
@@ -129,7 +135,7 @@ The offline build needs no account or backend. The default hosted build requires
 
 ## Action transitions and smooth rendering
 
-Intake → owner and owner → outtake links are created automatically and cannot be deleted independently. Each transition owns its key, trigger and travel time. Time defaults to 0 seconds (Instant) and can be increased to 60 seconds. Select a line label, or choose **Edit transition** from the surface inspector, to edit these settings. Labels sit on the connection with the key on the first line and time on the second. New actions are named **<owner name> Action**. Legacy surface bindings migrate into missing transitions; existing transition settings take precedence. Timed transfers finish after the key is released, and intake transit still occupies owner capacity.
+Intake → owner and owner → outtake links are created automatically and cannot be deleted independently. Each transition owns its key, trigger and travel time. Time defaults to 0 seconds (Instant) and can be increased to 60 seconds. Select a connection label in Graph to edit these settings. Labels sit on the connection with the key on the first line and time on the second. New actions are named **<owner name> Action**. Legacy surface bindings migrate into missing transitions; existing transition settings take precedence. Timed transfers finish after the key is released, and intake transit still occupies owner capacity.
 
 Physics remains fixed at 120 Hz. Robot and game-piece poses interpolate on every display frame instead of jumping at the roughly 25–30 Hz snapshot rate. Piece meshes share one instanced draw, shadows use a 1024 map, display resolution is capped at 1.5×, Drive avoids hidden graph rebuilds, and live snapshots send only new recorded inputs. Paused snapshots retain complete replay data.
 
@@ -153,7 +159,7 @@ Both **Travel Path** and **States** transitions offer **Hold**, **Press**, and *
 
 ## Subsystem targeting (0.12)
 
-Select a subsystem and choose **Targeting Mode** above its states. **Manual** is the default, including for older robots. Targeting settings apply to the subsystem across its states.
+Open a state and choose **Targeting Mode**. Each state can set its own mode and turret range. States without overrides inherit the legacy subsystem settings, or Manual for new robots.
 
 - **Turret:** continuously points the subsystem's outtake bore toward the nearest valid scoring target during play. Without an outtake, its local +X axis is used.
 - **SOTM Turret:** uses bounded flight-time iteration to lead that target against the robot's current translation and angular point velocity. It uses the outtake's configured speed and elevation.
@@ -162,8 +168,8 @@ Select a subsystem and choose **Targeting Mode** above its states. **Manual** is
 
 Turrets rotate about a field-vertical axis through the subsystem center, retaining position, pitch and roll. Both turret modes expose **Degrees of freedom**, a total range from 0–360°, default 360°. The range is centered on the startup state's saved yaw relative to the chassis: 120° allows ±60°. That reference remains fixed across state changes. Collision shapes and rendered geometry follow the same aimed yaw. A limited turret clamps at its stop; tracking does not bypass the limit.
 
-The current practice field has one valid basket. The targeting solver supports multiple enabled targets and selects the nearest; invalid targets are excluded. With multiple outtakes, an engaged outtake is preferred, otherwise the first active-state outtake by ID. Competing drivetrain aim requests use the nearest target distance, then subsystem ID. Targeting controls azimuth only: it does not adjust speed/elevation, test line-of-sight, determine ballistic reachability or gate shots until aligned. SOTM is a horizontal flight-time estimate; the dotted preview still omits inherited motion and collisions. Hosted saves require the `subsystem-targeting` capability.
+The current practice field has one valid basket. The targeting solver supports multiple enabled targets and selects the nearest; invalid targets are excluded. With multiple outtakes, an engaged outtake is preferred, otherwise the first active-state outtake by ID. Competing drivetrain aim requests use the nearest target distance, then subsystem ID. Targeting controls azimuth only: it does not adjust speed/elevation, test line-of-sight, determine ballistic reachability or gate shots until aligned. SOTM is a horizontal flight-time estimate; the dotted preview still omits inherited motion and collisions. Hosted saves with state overrides require the `state-targeting` capability.
 
 **Ignore collision** defaults to false on new subsystems and the guided sample. Imported robots preserve their previous collision behavior. Drag **Intake** or **Outtake** from the open state's inspector directly onto a 3D box face. Each state has independent face assignments. All active outtakes show dotted launch-setting trajectories, one for every configured output grid position, in Edit and Drive. These show unobstructed ballistic paths; they are not a collision prediction or a guarantee of scoring.
 
-Drive includes **Restart**, which resets robot pose, default states, pieces and score. The server schema and cloud saves retain state definitions, transitions and graph positions; older robot files migrate to one Default state. Engine version is 0.6.0.
+Drive includes **Restart**, which resets robot pose, default states, pieces and score. The server schema and cloud saves retain state definitions, transitions and graph positions; older robot files migrate to one Starting State. Engine version is 0.6.0.

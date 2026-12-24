@@ -365,7 +365,7 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 .library-dialog .robot-card .card-creator{font-size:17px;line-height:1.4;color:#e0ebff;overflow-wrap:anywhere}
 .library-dialog .robot-card .card-updated{font-size:12px;color:#a8c8ef;line-height:1.5}
 .card-preview{height:180px;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#23528a,#102b51);border:1px solid #416b9d;color:#a8c8ef;font-size:13px;overflow:hidden}
-.robot-preview{width:100%;height:100%;padding:12px}
+.robot-preview{width:100%;height:100%;object-fit:contain}
 .library-dialog .card-footer{padding-top:10px;flex-wrap:wrap;gap:8px}
 .library-empty{padding:40px 0;color:#c9ddf6}
 @media(max-width:600px){.library-dialog .modal-body{padding:16px}.library-header{flex-wrap:wrap}.library-dialog .library-grid{grid-template-columns:1fr}}
@@ -374,7 +374,6 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 .graph-edge .edge-hit,.graph-edge>rect{cursor:move}
 .graph-edge .route-segment{fill:none;stroke:#ffe044;stroke-width:9;stroke-opacity:.25;cursor:move;pointer-events:stroke}
 .graph-edge .route-segment:hover{stroke-opacity:.7}
-.graph-edge .route-reset{fill:#ffe044!important;font-size:11px!important;cursor:pointer;pointer-events:auto!important;text-decoration:underline}
 .graph-edge.route-blocked .edge-line{stroke-dasharray:4 4}
 #action-controls{overflow-x:auto;min-width:0}
 .action-control{flex-shrink:0}
@@ -386,7 +385,56 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 .graph-edge.selected .segment-arrow{fill:#ffe044}
 .graph-edge .edge-label:focus-visible>rect{stroke:#ffe044;stroke-width:2}
 
-.graph-edge .route-grip{cursor:move}
-.graph-edge .route-grip rect{fill:#ffe044;stroke:#152b45;stroke-width:1}
-.graph-edge .route-grip path{stroke:#152b45;stroke-width:1;fill:none}
 .graph-edge .edge-label:active{cursor:grabbing}
+
+/* The rotation columns follow the same X, Y, Z axes as the transform handles. */
+#app .state-transform{table-layout:fixed;border-collapse:separate;border-spacing:3px;width:100%}
+#app .state-transform :is(th,td){border:0;padding:0;background:none;text-align:center;min-width:0}
+#app .state-transform th{font-size:13px;color:#bed2ed}
+#app .state-transform th:first-child{width:34%;text-align:left}
+#app .state-transform thead th:nth-child(2){color:#ff8993}
+#app .state-transform thead th:nth-child(3){color:#79deb2}
+#app .state-transform thead th:nth-child(4){color:#87bfff}
+#app .state-transform td input[type=number]{width:100%;padding:4px 1px;text-align:center;appearance:textfield}
+#app .state-transform input::-webkit-inner-spin-button{appearance:none}
+#app .state-properties{grid-template-columns:minmax(0,1fr)}
+
+/* Robot inspector */
+#app .robot-tools button{padding:4px 6px;font-size:13px;white-space:nowrap;min-height:28px}
+#app .robot-tools [data-action=duplicate],#app .robot-tools [data-action=remove-sub]{flex:0 1 auto}
+#app .selected-subsystem-name{flex:1;min-width:0}
+#app .selected-subsystem-name input{background:transparent;border:1px solid transparent;color:inherit;padding:2px 4px;font-size:15px;min-height:23px}
+#app .selected-subsystem-name input:is(:hover,:focus){background:#10233e;border-color:#517db7}
+#app .state-heading{display:flex;align-items:center;padding-right:12px}
+#app .state-heading .state-toggle{flex:1;min-width:0;overflow-wrap:anywhere}
+#app .state-default{display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:#b7cbea;min-height:34px}
+#app .state-default:has(:checked){color:#ffdc55}
+#app .state-default input{margin:0;accent-color:#ffdc55;width:15px;height:15px;cursor:pointer}
+#app .piece-limits{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
+#app .piece-limits .field{min-width:0;margin:0}
+#app .piece-limits .field>span{line-height:1.25}
+#app .library-header-actions{flex-wrap:wrap;gap:10px}
+#app .edit-tools [data-action="transform:rotate"].active{background:#ffe044;border-color:#ffe044;color:#12346d}
+.drive-modes{display:none}
+[data-view=drive] .drive-modes{display:flex;gap:2px;padding-left:8px;border-left:1px solid #40597e}
+#app .drive-modes button{font-size:19px;min-height:26px;padding:3px 10px;color:#c6dcfa}
+#app .drive-modes [aria-pressed=true]{color:#12223d;background:#ffe044}
+#app #hud-time{font-variant-numeric:tabular-nums}
+@media(max-width:750px){
+    #app .viewport-toolbar{height:auto;flex-wrap:wrap;padding:4px 6px;gap:5px}
+    #app .edit-tools{flex-wrap:wrap}
+    #app .robot-tools button{font-size:12px;padding:3px}
+    #app .library-header{flex-wrap:wrap}
+}
+
+#app .tree-row>span:nth-child(2),#app .selected-subsystem-name input,
+#app .drive-modes button,#app .graph-node.subsystem .node-name,
+#app .graph-node.subsystem .node-name tspan{
+    font-family:Geo,sans-serif!important;
+    font-weight:400;
+    text-transform:uppercase!important;
+    letter-spacing:.025em;
+}
+#app .tree-row>span:nth-child(2),#app .selected-subsystem-name input{font-size:21px}
+#app .graph-node.subsystem .node-name{font-size:18px}
+#app .graph-node.subsystem .node-info{font-size:12px}

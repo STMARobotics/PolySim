@@ -65,7 +65,8 @@ export class TargetingEngine {
     update(pose:AimPose,motion:AimMotion,held:Set<string>,pressed:Set<string>):number|undefined {
         const driveRequests:{heading:number;distance:number;id:string}[]=[];
         for(const sub of this.document.subsystems) {
-            const mode=sub.targetingMode ?? 'manual';if(mode==='manual')continue;
+            const state=sub.states?.find(s=>s.id===this.states.current.get(sub.id));
+            const mode=state?.targetingMode ?? sub.targetingMode ?? 'manual';if(mode==='manual')continue;
             const actions=this.document.surfaces.filter(s=>s.owner===sub.id && this.states.active(s)).sort((a,b)=>a.id.localeCompare(b.id));
             const active=actions.filter(surface=>{
                 return this.graph.transitions(surface.id).some(edge=>{
@@ -80,7 +81,7 @@ export class TargetingEngine {
             const types=channel?[channel.pieceType ?? pieceTypesFor(this.document)[0].id]:reference?.accepts;
             const targets=this.targets.filter(t=>!t.accepts||!types||t.accepts.some(type=>types.includes(type)));
             if(isTurretMode(mode)) {
-                const solution=solveTurretAim(sub,this.startupYaw.get(sub.id)!,pose,motion,targets,reference,mode==='sotm-turret',this.clearance);
+                const solution=solveTurretAim({...sub,targetingFreedom:state?.targetingFreedom??sub.targetingFreedom},this.startupYaw.get(sub.id)!,pose,motion,targets,reference,mode==='sotm-turret',this.clearance);
                 if(solution)sub.yaw=solution.yaw;
             } else if(mode==='aim-with-drivetrain' && active.length) {
                 const center=worldPoint(sub.position,pose),target=nearestTarget(center,targets);if(!target)continue;
