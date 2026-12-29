@@ -2,23 +2,56 @@ import { DT,type Subsystem } from '../contracts/model';
 import {DEFAULT_TARGETING_FREEDOM,isTurretMode} from '../contracts/targeting';
 import type { Snapshot } from '../simulation/protocol';
 type Frame = Pick<Snapshot, 'tick' | 'pose' | 'pieces' | 'subsystems'>;
+// Playback runs this far behind the newest snapshot: a 16 ms publish interval plus jitter.
+export const PLAYBACK_DELAY = 40;
+const time = (frame: Frame) => frame.tick * DT * 1000;
+// Snapshots arrive unevenly and cover uneven amounts of simulated time. A steady
+// clock plays them back in simulated time, so arrival jitter never changes speed.
 export class RenderFrames {
     previous?: Frame;
     current?: Frame;
+    alpha = 1;
     previousPieces = new Map<string, Snapshot['pieces'][number]>();
-    private received = 0;
-    private interval = 0;
-    clear() { this.previous = this.current = undefined; this.previousPieces.clear(); }
+    private queue: Frame[] = [];
+    private offset?: number;
+    private playhead = 0;
+    private advanced = 0;
+    clear() { this.queue = []; this.previous = this.current = undefined; this.previousPieces.clear(); this.offset = undefined; this.alpha = 1; }
     push(s: Snapshot, now: number) {
         const frame: Frame = {tick: s.tick, pose: s.pose, pieces: s.pieces,subsystems:s.subsystems};
-        const interpolate = !!this.current && s.running && s.tick > this.current.tick;
-        this.previous = interpolate ? this.current : frame;
-        this.interval = interpolate ? Math.max(1000 * DT, Math.min(100, (s.tick - this.current!.tick) * DT * 1000)) : 0;
-        this.current = frame;
-        this.received = now;
-        this.previousPieces = new Map(this.previous!.pieces.map(p => [p.id, p]));
+        const latest = this.queue.at(-1);
+        if (latest && s.running && s.tick === latest.tick) return;
+        if (!latest || !s.running || s.tick < latest.tick) {
+            this.queue = [frame];
+            this.playhead = time(frame);
+            this.advanced = now;
+            this.offset = undefined;
+            this.select();
+            return;
+        }
+        this.queue.push(frame);
+        // Display time minus simulated time. It is constant at full speed and grows while the run is slowed.
+        const sample = now - time(frame), error = this.offset === undefined ? 0 : sample - this.offset;
+        this.offset = this.offset === undefined || Math.abs(error) > 150 ? sample : this.offset + error * (s.slow ? .5 : .05);
     }
-    alpha(now: number) { return this.interval ? Math.max(0, Math.min(1, (now - this.received) / this.interval)) : 1; }
+    advance(now: number) {
+        const latest = this.queue.at(-1), elapsed = Math.max(0, now - this.advanced);
+        this.advanced = Math.max(this.advanced, now);
+        if (!latest || this.offset === undefined) return;
+        // Steer by adjusting speed slightly rather than jumping; only a long stall skips ahead.
+        const error = now - this.offset - PLAYBACK_DELAY - (this.playhead + elapsed);
+        const step = error > 250 ? elapsed + error : elapsed * Math.max(0, Math.min(1.5, 1 + error / 60));
+        this.playhead = Math.min(this.playhead + step, time(latest));
+        while (this.queue.length > 2 && time(this.queue[1]) <= this.playhead) this.queue.shift();
+        this.select();
+    }
+    private select() {
+        const previous = this.queue[0], current = this.queue[1] ?? previous;
+        if (previous !== this.previous) this.previousPieces = new Map(previous.pieces.map(p => [p.id, p]));
+        this.previous = previous;
+        this.current = current;
+        this.alpha = current === previous ? 1 : Math.max(0, Math.min(1, (this.playhead - time(previous)) / (time(current) - time(previous))));
+    }
 }
 export function blendYaw(a: number, b: number, alpha: number) {
     return a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * alpha;

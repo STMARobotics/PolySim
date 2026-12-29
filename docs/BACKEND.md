@@ -127,6 +127,10 @@ Robot schema v1 now includes optional named subsystem states, state transitions/
 
 State and Travel Path transitions accept `not-pressed` in addition to `hold` and `press`. The manifest advertises `not-pressed-trigger`; the frontend checks for this capability before saving a design that uses it. Deploy the updated backend before the frontend. The offline bundle uses the same trigger evaluation locally and needs no backend deployment.
 
+Travel Path transitions also accept `automatic`, advertised as `automatic-trigger` and checked the same way before saving. State transitions reject it.
+
+A state transition may use the reserved source `any-state`, advertised as `any-state-transitions` and checked before saving. It is not a stored state, cannot be a target, and may have a `stateLayout` position.
+
 ## Targeting settings (0.12)
 
 Subsystems retain optional targetingMode and targetingFreedom fields. Modes are manual, turret, sotm-turret and aim-with-drivetrain. Freedom is a total angular range in radians from 0 to 2π; the inspector displays degrees. Missing settings migrate to Manual and 360°. The API bounds and preserves both fields. The season manifest advertises subsystem-targeting, which the frontend requires before saving automatic targeting or a non-default stored range. Deploy the backend before the frontend. No deployment was performed as part of this local update.

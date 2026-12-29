@@ -10,7 +10,17 @@ export interface InputFrame {
     tick: number;
     controls: Controls;
 }
+// Physics thread health over the last few seconds, in milliseconds.
+export interface PhysicsTiming {
+    thread: 'worker' | 'page';
+    tickMean: number;
+    tickMax: number;
+    // Longest time the thread was not given a chance to run.
+    stallMax: number;
+    loose: number;
+}
 export interface Snapshot {
+    timing?: PhysicsTiming;
     fieldInventory?: {element:string;pieces:{id:string;type:string}[]}[];
     subsystems?: import('./states').ActiveGeometry[];
     tick: number;

@@ -1,7 +1,7 @@
 import {GRAPH_GRID,snapGraph,snapGraphPoint,roundedRoute,routePoint,routeSegments,nearestRoutePosition,type Point,type GraphRect} from './graph-routing';
 import { nodeName, validConnection, surfaceForEdge, type RobotDocument } from '../contracts/model';
-import { TRIGGER_OPTIONS } from '../contracts/triggers';
-import { bindingLabel } from '../contracts/bindings';
+import { ANY_STATE } from '../contracts/states';
+import { TRIGGER_OPTIONS, transitionInputLabel } from '../contracts/triggers';
 import {pieceTypesFor} from '../seasons/registry';
 import { graphNode, nodePosition, transitionCurve, GraphRoutes, nodePorts } from './graph-model';
 import type { Snapshot } from '../simulation/protocol';
@@ -93,7 +93,7 @@ export class GraphView {
         number
     ] { const r = this.host.getBoundingClientRect(); return [(event.clientX - r.left - this.offset[0]) / this.zoom, (event.clientY - r.top - this.offset[1]) / this.zoom]; }
     private editableConnection(source: string, target: string,type?:string) {
-        return !!this.document?.subsystems.some(s => s.id === source) && this.document.subsystems.some(s => s.id === target) && validConnection(this.document, source, target);
+        return !!this.document?.subsystems.some(s => s.id === source) && target !== ANY_STATE && this.document.subsystems.some(s => s.id === target) && validConnection(this.document, source, target);
     }
     private connectionDrag(event: PointerEvent, source: string, svg: SVGSVGElement,pieceType?:string) {
         event.preventDefault();
@@ -156,21 +156,22 @@ export class GraphView {
         // Paint labels last so no transition can draw over another transition's label.
         const labels:string[]=[];
         const edges = d.edges.map(e => {
-            const width = Math.ceil(Math.max(96,bindingLabel(e.key).length*7+24)/GRAPH_GRID)*GRAPH_GRID;
+            const width = Math.ceil(Math.max(96,transitionInputLabel(e).length*7+24)/GRAPH_GRID)*GRAPH_GRID;
             const curve=curves.get(e.id)!;
             this.routeBounds.push(...curve.points,[curve.center[0]-width/2,curve.center[1]-24],[curve.center[0]+width/2,curve.center[1]+24]);
             const [cx, cy] = curve.center, path = curve.path;
             const flight = tokens.find(t => t.flight?.edge === e.id)?.flight, f = flight ? Math.min(1, (tick - flight.start) / (flight.end - flight.start)) : 0;
             const [x, y] = curve.point(f);
             const trigger=TRIGGER_OPTIONS.find(([value])=>value===e.trigger)?.[1]??'Hold';
+            const rows=[...new Set([transitionInputLabel(e),trigger])];
             const duration=e.duration===0?'Instant':e.duration.toFixed(2)+'s';
-            labels.push(`<g class="edge-label" data-edge-label="${esc(e.id)}" transform="translate(${cx},${cy})" role="slider" tabindex="0" aria-label="${esc(nodeName(d,e.source)+' to '+nodeName(d,e.target)+', '+bindingLabel(e.key)+', '+trigger+', '+duration+' label position')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((e.labelPosition??nearestRoutePosition(curve.points,curve.center))*100)}"><title>Drag to slide the label along this transition. Arrow keys move it; Home and End jump to the ends.</title><rect x="${-width/2}" y="-24" width="${width}" height="48" rx="5"/><text x="0" y="-10" text-anchor="middle">${esc(bindingLabel(e.key))}</text><text x="0" y="5" text-anchor="middle">${trigger}</text><text x="0" y="20" text-anchor="middle">${duration}</text></g>`);
+            labels.push(`<g class="edge-label" data-edge-label="${esc(e.id)}" transform="translate(${cx},${cy})" role="slider" tabindex="0" aria-label="${esc(nodeName(d,e.source)+' to '+nodeName(d,e.target)+', '+[...rows,duration].join(', ')+' label position')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((e.labelPosition??nearestRoutePosition(curve.points,curve.center))*100)}"><title>Drag to slide the label along this transition. Arrow keys move it; Home and End jump to the ends.</title><rect x="${-width/2}" y="-24" width="${width}" height="48" rx="5"/>${[...rows,duration].map((row,i,all)=>`<text x="0" y="${5+15*(i-(all.length-1)/2)}" text-anchor="middle">${esc(row)}</text>`).join('')}</g>`);
             return `<g class="graph-edge ${surfaceForEdge(d, e) ? 'automatic' : ''} ${e.id === this.selected ? 'selected' : ''} ${curve.blocked?'route-blocked':''} ${flight ? 'flowing' : ''}" data-edge="${esc(e.id)}" tabindex="0" role="button" aria-label="${esc(nodeName(d, e.source))} to ${esc(nodeName(d, e.target))}">${curve.leader?`<path class="edge-label-leader" d="${curve.leader}"/>`:""}<path class="edge-hit" d="${path}"/><path class="edge-line" d="${path}" marker-end="url(#arrow)"/>${this.editing&&e.id===this.selected?curve.points.slice(1,-2).map((p,i)=>`<circle class="route-handle" data-route-segment="${i+1}" cx="${(p[0]+curve.points[i+2][0])/2}" cy="${(p[1]+curve.points[i+2][1])/2}" r="5"/><path class="route-segment" data-route-segment="${i+1}" d="M ${p.join(' ')} L ${curve.points[i+2].join(' ')}"><title>Drag to move this segment along the grid</title></path>`).join(''):''}<g class="segment-arrows" aria-hidden="true">${directionArrows(curve.points)}</g>${flight ? `<circle class="token-dot" cx="${x}" cy="${y}" r="5"/>` : ''}</g>`;
         }).join('');
         const nodes = [...d.subsystems.map(n => ({ ...n, kind: 'subsystem' })), ...d.surfaces.map(n => ({ ...n, kind: n.type }))];
         this.host.innerHTML = `<svg class="graph-svg" aria-label="${this.nodeTypeLabel==='State'?'Subsystem States Graph':'Travel Path Graph'}"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#91a7b5"/></marker><pattern id="dots" width="${GRAPH_GRID}" height="${GRAPH_GRID}" patternUnits="userSpaceOnUse" patternTransform="translate(${this.offset[0]},${this.offset[1]}) scale(${this.zoom})"><circle cx="0" cy="0" r=".8" fill="#2e5b9b"/></pattern></defs><rect width="100%" height="100%" fill="url(#dots)"/><g class="graph-content" transform="translate(${this.offset[0]},${this.offset[1]}) scale(${this.zoom})">${nodes.map(n => {
             const p = this.position(n.id), g = graphNode(d, n.id);
-            const sub=this.nodeTypeLabel==='State' && 'capacity' in n ? n : undefined;
+            const any=n.id===ANY_STATE,sub=this.nodeTypeLabel==='State' && !any && 'capacity' in n ? n : undefined;
             const state=sub?.states?.find(s=>s.isDefault)??sub?.states?.[0];
             const limits=sub?pieceTypesFor(d).map(p=>p.name+' '+(state?.capacities?.[p.id]??g.capacity)).join(' · '):String(g.capacity);
             const words = n.name.match(/.{1,14}(?:\s|$)|.{1,14}/g) ?? [n.name];
@@ -180,7 +181,7 @@ export class GraphView {
                 return `<tspan x="14" dy="${i ? 16 : 0}"${fit}>${esc(label)}</tspan>`;
             }).join('');
             const nameY=n.kind==='subsystem'?41:43;const ports=nodePorts(d,n.id,this.nodeTypeLabel==='State');
-            return `<g class="graph-node ${n.kind} ${n.id === this.selected ? 'selected' : ''} ${this.pending === n.id ? 'pending' : ''}" transform="translate(${p[0]},${p[1]})" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.name)}${sub?' · Capacity '+esc(limits):''}"><title>${esc(n.name)} · ${sub?this.nodeTypeLabel:g.type}${sub?' · Capacity '+esc(limits):''}</title><rect width="${g.width}" height="${g.height}" rx="4"/><rect class="node-stripe" width="4" height="${g.height - 18}" y="9" rx="2"/><text class="node-kind" x="14" y="23">${n.kind === 'subsystem' ? this.nodeTypeLabel : g.type}${n.id===this.defaultStateId?' · Default':''}</text><text class="node-name" x="14" y="${nameY}">${lines}</text>${sub?`<text class="node-kind" x="14" y="118">Capacity</text><text class="node-info" x="14" y="136"${limits.length>18?' textLength="116" lengthAdjust="spacingAndGlyphs"':''}>${esc(limits)}</text>`:''}${ports.inputs.map(port=>`<circle class="port input-port" cx="0" cy="${port.y}" r="7" data-in="${esc(n.id)}" data-piece="${esc(port.type)}" style="fill:${port.color}"><title>${esc(port.label)} entry</title></circle>${ports.inputs.length>1&&n.kind==='subsystem'?`<text class="port-label" x="12" y="${port.y+4}">${esc(port.label)}</text>`:''}`).join('')}${ports.outputs.map(port=>`<circle class="port output-port" cx="${g.width}" cy="${port.y}" r="7" data-out="${esc(n.id)}" data-piece="${esc(port.type)}" style="fill:${port.color}"><title>${esc(port.label)} exit</title></circle>${ports.outputs.length>1&&n.kind==='subsystem'?`<text class="port-label" text-anchor="end" x="${g.width-12}" y="${port.y+4}">${esc(port.label)}</text>`:''}`).join('')}</g>`;
+            return `<g class="graph-node ${n.kind} ${any ? 'any-state' : ''} ${n.id === this.selected ? 'selected' : ''} ${this.pending === n.id ? 'pending' : ''}" transform="translate(${p[0]},${p[1]})" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${esc(n.name)}${sub?' · Capacity '+esc(limits):''}"><title>${esc(n.name)} · ${any?'Transitions from here can start in any state':sub?this.nodeTypeLabel:g.type}${sub?' · Capacity '+esc(limits):''}</title><rect width="${g.width}" height="${g.height}" rx="4"/><rect class="node-stripe" width="4" height="${g.height - 18}" y="9" rx="2"/><text class="node-kind" x="14" y="23">${n.kind === 'subsystem' ? this.nodeTypeLabel : g.type}${n.id===this.defaultStateId?' · Default':''}</text><text class="node-name" x="14" y="${nameY}">${lines}</text>${sub?`<text class="node-kind" x="14" y="118">Capacity</text><text class="node-info" x="14" y="136"${limits.length>18?' textLength="116" lengthAdjust="spacingAndGlyphs"':''}>${esc(limits)}</text>`:''}${ports.inputs.map(port=>`<circle class="port input-port" cx="0" cy="${port.y}" r="7" data-in="${esc(n.id)}" data-piece="${esc(port.type)}" style="fill:${port.color}"><title>${esc(port.label)} entry</title></circle>${ports.inputs.length>1&&n.kind==='subsystem'?`<text class="port-label" x="12" y="${port.y+4}">${esc(port.label)}</text>`:''}`).join('')}${ports.outputs.map(port=>`<circle class="port output-port" cx="${g.width}" cy="${port.y}" r="7" data-out="${esc(n.id)}" data-piece="${esc(port.type)}" style="fill:${port.color}"><title>${esc(port.label)} exit</title></circle>${ports.outputs.length>1&&n.kind==='subsystem'?`<text class="port-label" text-anchor="end" x="${g.width-12}" y="${port.y+4}">${esc(port.label)}</text>`:''}`).join('')}</g>`;
         }).join('')}${edges}<g class="graph-edge transition-labels">${labels.join('')}</g></g></svg>${this.pending ? '<div class="graph-instruction">Choose a destination</div>' : ''}`;
         const svg = this.host.querySelector('svg')!;
         svg.querySelectorAll<SVGGElement>('[data-edge],[data-edge-label]').forEach(el => {

@@ -15,12 +15,12 @@ The reef/processor locations and scoring heights are anchored to reference dimen
 
 | Type | Physics/render proxy | Dimensions | Mass |
 | --- | --- | --- | --- |
-| Coral | Hollow rigid pipe; 24 dynamic wall boxes, 48 query wall sections | 11.875 in long, 4.5 in outside diameter, 4 in bore | 0.65 kg, within the manual's stated range |
+| Coral | Solid cylinder for physics, scoring and clearance; rendered as an open pipe | 11.875 in long, 4.5 in outside diameter, 4 in bore | 0.65 kg, within the manual's stated range |
 | Algae | Sphere | 16.25 in diameter | 0.4 kg estimate; not specified in the inspected manual text |
 
-Initial staging contains six floor-mark Coral, six stacked Algae and twelve reef Algae. No robot preload is enforced. Coral's compound collider retains its open bore and follows the configured release orientation. Each dynamic wall box has an equal share of the total mass. Dynamic outer-radius excess stays below 0.5 mm; the finer hollow query geometry has about 0.13 mm radial faceting. Piece-to-piece and flat-floor contact use an outer-cylinder envelope, as described below. The display uses a 64-segment lathed pipe, including inner wall and annular ends. Algae uses an exact spherical collider and a 48 × 32-segment display sphere. IDs and piece types persist through intake, travel, outtake, human-player release and scoring. Pieces remain rigid: deformation and material flex are not modeled.
+Initial staging contains six floor-mark Coral, six stacked Algae and twelve reef Algae. No robot preload is enforced. Coral uses one solid cylinder collider that follows the configured release orientation. The display uses a 64-segment lathed pipe, including inner wall and annular ends. Algae uses an exact spherical collider and a 48 × 32-segment display sphere. IDs and piece types persist through intake, travel, outtake, human-player release and scoring. Pieces remain rigid: deformation and material flex are not modeled.
 
-Field overview exposes bounciness for every piece type, default 0.35, bounded to 0–1. All parts of a Coral body receive the configured coefficient. The same setting applies to initial, source-introduced and outtaken pieces. Field and robot colliders have zero restitution; game pieces use Rapier's Max combine rule, so their setting directly controls rebound against those surfaces and the more elastic coefficient wins for piece-to-piece contacts.
+Field overview exposes bounciness for every piece type, default 0.35, bounded to 0–1. The same setting applies to initial, source-introduced and outtaken pieces. Field and robot colliders have zero restitution; game pieces use Rapier's Max combine rule, so their setting directly controls rebound against those surfaces and the more elastic coefficient wins for piece-to-piece contacts.
 
 ## Editable receivers
 
@@ -44,11 +44,11 @@ Targeting uses non-full scoring receivers compatible with the activated typed ac
 
 ## Pile physics
 
-As of 0.16, robot/obstacle contact uses an open 24-box Coral wall shell with less than 0.5 mm outer-radius excess. Piece-to-piece and flat-floor contacts use a massless outer-cylinder envelope, avoiding thousands of convex wall-pair tests while retaining wall mass, restitution and CCD. Hollow 48-part queries remain in use for scoring and release clearance; rays/overlap queries exclude the envelope. Piece-to-piece contact is a conservative exterior approximation. See PILE-PERFORMANCE.md for the benchmark and scope.
+As of engine 0.13, each Coral is one solid cylinder for every collision, scoring and clearance check. This trades the open bore for speed: Coral cannot thread onto a post, and a face inside the bore counts as contact. See PILE-PERFORMANCE.md for measurements.
 
 ## Direct outtake placement
 
-An outtake can hand a piece directly to a compatible assigned scoring face touched by its actual shape at release or along the short action-face-to-release path. The receiver must have capacity. Acceptance consumes the logical token, records its original ID/type in field inventory and awards points once, without creating an overlapping rigid body. The hollow Coral wall is swept as a compound shape; its empty bore is not a scoring contact.
+An outtake can hand a piece directly to a compatible assigned scoring face touched by its actual shape at release or along the short action-face-to-release path. The receiver must have capacity. Acceptance consumes the logical token, records its original ID/type in field inventory and awards points once, without creating an overlapping rigid body. Coral is swept as a solid cylinder.
 
 Full or wrong-type touching receivers hold the piece in the robot and show the receiver reason. If several receivers overlap, an eligible one takes priority. No assigned-face contact means normal physical release and collision checks. Transition timing, bindings and batch cooldowns apply to both paths. This introduces no general collision exemption for the robot or field.
 
@@ -56,7 +56,7 @@ Full or wrong-type touching receivers hold the piece in the robot and show the r
 
 Four Coral stations default to proximity release. Threshold is measured from robot center to release position in the floor plane. While within threshold, a piece is introduced whenever the configured cooldown expires. Continuous release ignores robot proximity and repeats at its cooldown. Sources can be enabled/disabled; piece type, position and release velocity are editable. Cooldowns are bounded to 0.1–300 seconds, and release settings are saved with the robot's field configuration.
 
-Sources pause introduction while 256 free physical pieces are present. This bounds an unattended continuous feed; scoring/intake can free room. Piece IDs remain unique across a run. Restart clears introduced pieces, scored inventory and source timers. The fixture does not impose match stock limits.
+Sources pause introduction while 60 free physical pieces are present. This bounds an unattended continuous feed; scoring/intake can free room. Piece IDs remain unique across a run. Restart clears introduced pieces, scored inventory and source timers. The fixture does not impose match stock limits.
 
 ## Persistence and validation
 

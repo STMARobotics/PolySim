@@ -1,18 +1,19 @@
 import {GRAPH_GRID,snapGraphPoint,orthogonalRoute,roundedRoute,routePoint,routeGrid,occupyRoute,type GraphRect,type Point} from './graph-routing';
-import {bindingLabel} from '../contracts/bindings';
-import type { RobotDocument } from '../contracts/model';
+import {transitionInputLabel} from '../contracts/triggers';
+import type { RobotDocument, Subsystem } from '../contracts/model';
+import {ANY_STATE} from '../contracts/states';
 import {pieceTypesFor,acceptedTypes} from '../seasons/registry';
 export function nodePorts(document:RobotDocument,id:string,states=false) {
  const node=graphNode(document,id),action=document.surfaces.find(s=>s.id===id),types=states?[{id:'',name:'State'}]:pieceTypesFor(document).filter(p=>!action||acceptedTypes(document,action).includes(p.id));
  const ports=types.map((type,i)=>({type:type.id,label:type.name,y:types.length===1?node.portY:(action?48:72)+i*GRAPH_GRID,color:pieceTypesFor(document).findIndex(p=>p.id===type.id)<=0?'#ffe044':'#4b9cff'}));
- return {inputs:action?.type==='intake'?[]:ports,outputs:ports};
+ return {inputs:action?.type==='intake'||id===ANY_STATE?[]:ports,outputs:ports};
 }
 
 export function graphNode(document: RobotDocument, id: string) {
     const subsystem = document.subsystems.find(s => s.id === id);
     const action = document.surfaces.find(s => s.id === id);
     const owner = document.subsystems.find(s => s.id === action?.owner);
-    const width = subsystem ? 144 : 192, height = subsystem ? 144 : 96;
+    const width = subsystem ? 144 : 192, height = subsystem && id !== ANY_STATE ? 144 : 96;
     return {
         width, height, portY: height / 2,
         type: subsystem ? 'Subsystem' : 'Action',
@@ -61,13 +62,27 @@ export class GraphRoutes {
         }
         const result=new Map<string,ReturnType<typeof transitionCurve>>();
         for(const e of d.edges){
-            const key=JSON.stringify([e.route,e.labelPosition,e.key]),cached=this.edited.get(e.id);
+            const key=JSON.stringify([e.route,e.labelPosition,transitionInputLabel(e)]),cached=this.edited.get(e.id);
             if(cached?.key===key){result.set(e.id,cached.curve);continue;}
-            const width=Math.ceil(Math.max(96,bindingLabel(e.key).length*7+24)/GRAPH_GRID)*GRAPH_GRID,g=geometry(e);
+            const width=Math.ceil(Math.max(96,transitionInputLabel(e).length*7+24)/GRAPH_GRID)*GRAPH_GRID,g=geometry(e);
             const base=e.route?.length?transitionCurve(g.a,g.b,g.ga,g.gb,width,g.lane,{obstacles,manual:e.route}):this.automatic.get(e.id)!;
             const label=e.labelPosition===undefined?(width===96?{center:base.center,leader:base.leader}:transitionLabel(base.points,width,obstacles,g.lane)):{center:routePoint(base.points,e.labelPosition),leader:''};
             const curve={...base,...label};this.edited.set(e.id,{key,curve});result.set(e.id,curve);
         }
         return result;
     }
+}
+
+/** One subsystem's states as graph nodes, plus the Any State node that every subsystem has. */
+export function stateGraph(document:RobotDocument,sub?:Subsystem):RobotDocument {
+    const graph:RobotDocument={...document,subsystems:(sub?.states ?? []).map(state=>({id:state.id,name:state.name,states:[state],position:state.position,size:state.size,yaw:state.yaw,capacity:state.capacity,solid:!state.ignoreCollision})),surfaces:[],edges:(sub?.stateTransitions ?? []).map(e=>({...e,priority:0,concurrency:1})),layout:{...sub?.stateLayout}};
+    if(!sub)return graph;
+    if(!graph.layout[ANY_STATE]) {
+        // Until it is moved, keep it above the first state and clear of the others.
+        const taken=graph.subsystems.map(s=>nodePosition(graph,s.id)),place:Point=[48,-72];
+        while(taken.some(([x,y])=>x<place[0]+168&&x+168>place[0]&&y<place[1]+120&&y+168>place[1]))place[1]-=144;
+        graph.layout[ANY_STATE]=place;
+    }
+    graph.subsystems.push({id:ANY_STATE,name:'Any State',position:[0,0,0],size:[1,1,1],yaw:0,capacity:0,solid:false});
+    return graph;
 }

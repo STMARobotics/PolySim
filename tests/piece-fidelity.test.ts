@@ -3,15 +3,13 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {Viewport} from '../ui/viewport';
 import {pieceGeometry} from '../ui/piece-geometry';
-import {pieceShapes,TUBE_COLLISION_SEGMENTS,TUBE_WALL_COLLIDERS,ENVIRONMENT_COLLISION_GROUPS} from '../simulation/piece-physics';
-import {RAPIER,Simulation} from '../simulation/runtime';
+import {RAPIER,Simulation,MAX_LOOSE_PIECES} from '../simulation/runtime';
 import {createSeasonRobot,seasonFor} from '../seasons/registry';
 import {ensureField} from '../contracts/field-validation';
 import {parseDocument,type Vec3} from '../contracts/model';
 import {documentInput} from '../service/documents';
 import type {ScoringElement} from '../contracts/field';
 before(async()=>{await RAPIER.init();});
-const origin={x:0,y:0,z:0},identity={x:0,y:0,z:0,w:1};
 const input=(held:string[]=[])=>({x:0,y:0,turn:0,held});
 const close=(a:number,b:number,tolerance=1e-6)=>assert.ok(Math.abs(a-b)<tolerance,`${a} differs from ${b}`);
 const coral=seasonFor('reefscape-2025').pieceTypes[0];
@@ -55,38 +53,22 @@ test('Coral render mesh has open ends and Algae render mesh is smooth',()=>{
  }finally{tube.dispose();sphere.dispose();}
 });
 
-test('Coral collider retains an empty bore and colliding pipe wall with the correct mass',()=>{
- const parts=pieceShapes(coral),probe=new RAPIER.Ball(.003);assert.equal(parts.length,TUBE_COLLISION_SEGMENTS);
- assert.ok(parts.every(shape=>!shape.intersectsShape(origin,identity,new RAPIER.Ball(coral.innerRadius!*.8),origin,identity)));
- assert.ok(parts.some(shape=>shape.intersectsShape(origin,identity,probe,{x:0,y:(coral.innerRadius!+coral.size[1]/2)/2,z:0},identity)));
- const world=new RAPIER.World({x:0,y:0,z:0});
- try {
-  const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(-.4,0,0).setLinvel(1,0,0).setCcdEnabled(true));
-  for(const shape of parts)world.createCollider(new RAPIER.ColliderDesc(shape).setMass(coral.mass/parts.length),body);
-  world.createCollider(RAPIER.ColliderDesc.cylinder(.25,.0175).setRotation({x:0,y:0,z:-Math.SQRT1_2,w:Math.SQRT1_2}));
-  close(body.mass(),coral.mass);assert.equal(body.numColliders(),48);world.timestep=1/120;
-  for(let i=0;i<120;i++)world.step();assert.ok(body.translation().x>.59,'the pipe must slide along the rod through its bore');
- }finally{world.free();}
-});
-
-test('scoring tests the tube wall rather than treating the empty bore as solid',()=>{
+test('scoring uses the solid outer Coral shape and ignores faces beyond it',()=>{
  function run(y:number){
   const goal:ScoringElement={id:'probe-goal',name:'Probe',position:[2,y,2],size:[.01,.01,.01],yaw:0,pitch:0,roll:0,points:3,capacity:1,accepts:['coral'],surfaces:[{id:'probe-face',name:'Face',faces:['+X'],accepts:['coral']}]};
   const d=createSeasonRobot('reefscape-2025');d.field={scoringElements:[goal],sources:[]};const sim=new Simulation(d);
   try{(sim as any).spawn('tube',[2,0,2],[0,0,0],[0,0,0],'coral');sim.step(input());return sim.score;}finally{sim.free();}
  }
- assert.equal(run(0),0);assert.equal(run((coral.innerRadius!+coral.size[1]/2)/2),3);
+ assert.equal(run(0),3);assert.equal(run(coral.size[1]/2-.01),3);assert.equal(run(coral.size[1]/2+.02),0);
 });
 
-test('outtake clearance allows a real branch through the Coral bore',()=>{
- const d=createSeasonRobot('reefscape-2025');d.field={scoringElements:[],sources:[]};d.subsystems[2].position=[0,0,1.5];d.subsystems[2].size=[.1,.1,.1];d.subsystems[2].solid=false;d.surfaces[1].yaw=0;d.surfaces[1].pitch=0;
+test('human-player feeding stops at the loose-piece limit',()=>{
+ const d=createSeasonRobot('reefscape-2025');d.field!.scoringElements=[];
+ d.field!.sources=[{id:'station-feed',name:'Feed',position:[2,1,2],velocity:[0,0,-1],pieceType:'algae',enabled:true,mode:'continuous',proximity:1,cooldown:.1}];
  const sim=new Simulation(d);
- try {
-  sim.robot.setTranslation({x:-3,y:1.8,z:0},true);sim.step(input());
-  const x=-3+.05+coral.radius+.045;
-  sim.world.createCollider(RAPIER.ColliderDesc.cylinder(.3,.0175).setTranslation(x,1.8,1.5).setRotation({x:0,y:0,z:-Math.SQRT1_2,w:Math.SQRT1_2}).setCollisionGroups(ENVIRONMENT_COLLISION_GROUPS));sim.step(input());
-  sim.graph.tokens.set('tube',{id:'tube',pieceType:'coral',node:'launcher',owner:'launcher',arrived:0,captured:0});sim.step(input(['k']));
-  assert.equal(sim.releases,1);assert.ok(sim.bodies.get('tube')!.translation().x>x);assert.equal(sim.bodies.get('tube')!.numColliders(),TUBE_WALL_COLLIDERS+1);
+ try{
+  for(let i=sim.bodies.size;i<MAX_LOOSE_PIECES-1;i++)(sim as any).spawn('fill:'+i,[(i%10)*.5-2.5,-3,1+Math.floor(i/10)*.5],[0,0,0],[0,0,0],'algae');
+  for(let i=0;i<60;i++)sim.step(input());assert.equal(sim.bodies.size,MAX_LOOSE_PIECES);
  }finally{sim.free();}
 });
 

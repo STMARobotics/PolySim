@@ -102,3 +102,22 @@ test('recording deltas append without duplication and preserve paused run snapsh
         assert.equal(h.latest().recording.length,0);
     } finally { client.terminate(); }
 });
+
+test('a stalled physics thread slows the run without an error or a catch-up burst, and reports the stall', async () => {
+    const client = new SimulationClient(() => { throw new Error('unused'); }, true), h = harness(client);
+    try {
+        const ready = h.wait(data => data.type === 'ready');
+        client.postMessage({ type: 'init', document: sampleRobot() });
+        await ready;
+        const started = h.wait(data => data.type === 'snapshot' && data.snapshot.running && data.snapshot.tick > 10);
+        client.postMessage({ type: 'play' });
+        await started;
+        const before = h.latest().tick, until = performance.now() + 400;
+        while (performance.now() < until); // Block the shared thread, as a busy device would.
+        const resumed = h.wait(data => data.type === 'snapshot' && data.snapshot.slow);
+        await resumed;
+        assert.ok(h.latest().running);
+        assert.ok(h.latest().tick - before < 24, 'a 400 ms stall must not replay as 48 rushed ticks');
+        client.postMessage({ type: 'pause' });
+    } finally { client.terminate(); }
+});

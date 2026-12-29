@@ -78,3 +78,27 @@ test('targeting saves preserve the mode and range when the server advertises sup
     });
     const saved=await saveShared(doc);assert.equal(saved.subsystems[2].targetingMode,'sotm-turret');assert.equal(saved.subsystems[2].targetingFreedom,Math.PI);
 });
+
+test('Automatic saves refuse a server without support and preserve the trigger when it is advertised',async context=>{
+    const session={user:{sub:'test',email:'test@stmarobotics.org',name:'Test',role:'member' as const},csrfToken:'test',expiresAt:'2099-01-01'};
+    const doc=ensureStates(sampleRobot()),capabilities=['subsystem-states','not-pressed-trigger'];doc.edges[1].trigger='automatic';let writes=0;
+    context.mock.method(globalThis,'fetch',async(path:string,options?:RequestInit)=>{
+        if(path.includes('/seasons/'))return new Response(JSON.stringify({capabilities}),{status:200});
+        writes++;assert.equal(JSON.parse(options!.body as string).document.edges[1].trigger,'automatic');
+        return new Response(JSON.stringify({document:doc}),{status:200});
+    });
+    configureCloud(session);await assert.rejects(()=>saveShared(doc),/server needs the Automatic trigger update/);assert.equal(writes,0);
+    capabilities.push('automatic-trigger');assert.equal((await saveShared(doc)).edges[1].trigger,'automatic');assert.equal(writes,1);
+});
+
+test('Any State saves refuse a server without support and succeed when it is advertised',async context=>{
+    const session={user:{sub:'test',email:'test@stmarobotics.org',name:'Test',role:'member' as const},csrfToken:'test',expiresAt:'2099-01-01'};
+    const doc=ensureStates(sampleRobot()),sub=doc.subsystems[0],to=addState(doc,sub,sub.states![0]),capabilities=['subsystem-states'];let writes=0;
+    sub.stateTransitions!.push({id:'any',source:'any-state',target:to.id,key:'space',trigger:'press',duration:0});
+    context.mock.method(globalThis,'fetch',async(path:string)=>{
+        if(path.includes('/seasons/'))return new Response(JSON.stringify({capabilities}),{status:200});
+        writes++;return new Response(JSON.stringify({document:doc}),{status:200});
+    });
+    configureCloud(session);await assert.rejects(()=>saveShared(doc),/server needs the Any State update/);assert.equal(writes,0);
+    capabilities.push('any-state-transitions');assert.equal((await saveShared(doc)).subsystems[0].stateTransitions![0].source,'any-state');assert.equal(writes,1);
+});

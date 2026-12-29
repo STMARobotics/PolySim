@@ -5,10 +5,10 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {triggerActive} from '../contracts/triggers';
 import { DT, clone, ticksFor, validate, syncSurfaceLinks, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
 import {seasonFor,acceptedTypes} from '../seasons/registry';
-import type {SeasonDefinition} from '../contracts/field';
+import type {PieceDefinition,SeasonDefinition} from '../contracts/field';
 import {ensureField} from '../contracts/field-validation';
-import {FieldEngine} from './field';
-import {pieceShapes,pieceColliderDescriptors,supportsPieceEnvelopes,ENVIRONMENT_COLLISION_GROUPS,FLOOR_COLLISION_GROUPS,PHYSICAL_QUERY_GROUPS} from './piece-physics';
+import {FieldEngine,type ScoringPlane} from './field';
+import {pieceShape,pieceCollider,ENVIRONMENT_COLLISION_GROUPS,FLOOR_COLLISION_GROUPS} from './piece-physics';
 import { GraphEngine } from './graph';
 import { outtakeOffsets } from './outtake-grid';
 import type { Controls, InputFrame, Snapshot } from './protocol';
@@ -17,6 +17,10 @@ const rotate = (x: number, y: number, a: number): [
     number,
     number
 ] => [Math.cos(a) * x - Math.sin(a) * y, Math.sin(a) * x + Math.cos(a) * y];
+// Bounds unattended human-player feeding; pieces already on the field are unaffected.
+export const MAX_LOOSE_PIECES = 60;
+const CONTACT_MARGIN = .002;
+const vector = (v: Vec3) => ({ x: v[0], y: v[1], z: v[2] });
 const zero = (): Controls => ({ x: 0, y: 0, turn: 0, held: [] });
 export class Simulation {
     world: RAPIER.World;
@@ -27,7 +31,7 @@ export class Simulation {
     field:FieldEngine;
     pieceTypes=new Map<string,string>();
     private introduced=0;
-    private pieceEnvelopes=false;
+    private automaticTargeting=false;
     targeting: TargetingEngine;
     private subsystemColliders = new Map<string,RAPIER.Collider>();
     private colliderShapes = new Map<string,string>();
@@ -53,20 +57,21 @@ export class Simulation {
     constructor(public document: RobotDocument, private replay?: InputFrame[]) {
         document = this.document = syncSurfaceLinks(ensureField(clone(document)));
         this.season=seasonFor(document.seasonId);this.field=new FieldEngine(document.field!);
-        this.pieceEnvelopes=supportsPieceEnvelopes(this.season.pieceTypes);
         const errors = validate(document).filter(i => i.level === 'error');
         if (errors.length)
             throw Error(errors[0].message);
         this.world = new RAPIER.World({ x: 0, y: 0, z: -9.81 });
         this.world.timestep = DT;
+        this.world.numSolverIterations = 2;
         this.states = new StateEngine(document);
         this.graph = new GraphEngine(document);
         this.targeting = new TargetingEngine(document,this.states,this.graph,this.field.targets(),this.season.pieceTypes[0].radius+.045);
+        this.automaticTargeting=document.subsystems.some(s=>[s.targetingMode,...(s.states ?? []).map(t=>t.targetingMode)].some(mode=>!!mode&&mode!=='manual'));
         const fixed = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => this.world.createCollider(RAPIER.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2).setTranslation(x, y, z).setFriction(0.7).setRestitution(0).setCollisionGroups(FLOOR_COLLISION_GROUPS));
         fixed(0,0,-.1,this.season.length,this.season.width,.2);
         for(const g of this.season.geometry)if(g.solid)this.world.createCollider(RAPIER.ColliderDesc.cuboid(...g.size.map(v=>v/2) as Vec3).setTranslation(...g.position).setRotation(orientation(g.yaw ?? 0,g.pitch,g.roll)).setFriction(.7).setRestitution(0).setCollisionGroups(ENVIRONMENT_COLLISION_GROUPS));
         const b = document.basics;
-        this.robot = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(this.season.start[0], this.season.start[1], 0).setGravityScale(0).setCcdEnabled(true));
+        this.robot = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(this.season.start[0], this.season.start[1], 0).setGravityScale(0));
         this.robot.setEnabledTranslations(true, true, false, true);
         this.robot.setEnabledRotations(false, false, true, true);
         this.world.createCollider(RAPIER.ColliderDesc.cuboid(b.length / 2, b.width / 2, b.height / 2).setTranslation(0, 0, b.height / 2).setMass(b.mass).setFriction(0.1).setCollisionGroups(ENVIRONMENT_COLLISION_GROUPS), this.robot);
@@ -83,11 +88,17 @@ export class Simulation {
     pose() { const p = this.robot.translation(), q = this.robot.rotation(); return { x: p.x, y: p.y, yaw: 2 * Math.atan2(q.z, q.w) }; }
     private event(s: string) { this.log.unshift(`${(this.tick * DT).toFixed(2)} s  ${s}`); this.log.length = Math.min(40, this.log.length); }
     private spawn(id: string, position: Vec3, velocity: Vec3, spin: Vec3,type=this.season.pieceTypes[0].id,rotation:Quat={x:0,y:0,z:0,w:1}) {
-        const definition=this.season.pieceTypes.find(p=>p.id===type)!;this.pieceTypes.set(id,type);
+        const definition=this.definition(type);this.pieceTypes.set(id,type);
         const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(...position).setRotation(rotation).setLinvel(...velocity).setAngvel({ x: spin[0], y: spin[1], z: spin[2] }).setCcdEnabled(true));
-        const bounce=this.document.field!.bounciness![type];
-        for(const descriptor of pieceColliderDescriptors(definition,this.pieceEnvelopes))this.world.createCollider(descriptor.setFriction(.6).setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max),body);
+        // Rolling tubes otherwise never come to rest, which keeps them simulating.
+        if(definition.shape==='tube')body.setAngularDamping(.5);
+        this.world.createCollider(pieceCollider(definition).setFriction(.6).setRestitution(this.document.field!.bounciness![type]).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max),body);
         this.bodies.set(id, body);
+    }
+    private definition(type:string) { return this.season.pieceTypes.find(p=>p.id===type)!; }
+    private touches(definition:PieceDefinition,rotation:Quat,plane:ScoringPlane,at:Vec3) {
+        const piece=pieceShape(definition),contact=piece.shape.contactShape(vector(at),multiply(rotation,piece.rotation),new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3),vector(plane.position),plane.rotation,CONTACT_MARGIN);
+        return !!contact&&contact.distance<=CONTACT_MARGIN;
     }
     private surfaceFrame(s: Surface) {
         const b=this.document.subsystems.find(b=>b.id===s.owner)!,pose=this.pose(),local=faceFrame(b,s),robotQ=orientation(pose.yaw);
@@ -122,8 +133,8 @@ export class Simulation {
         this.prevHeld = held;
         this.blocked.push(...this.states.tick(this.tick,held,pressed,this.graph));
         const currentPose=this.pose();
-        if(this.bodies.size<256)for(const source of this.field.releases(this.tick,[currentPose.x,currentPose.y,0]))if(this.bodies.size<256)this.spawn(`source:${source.id}:${++this.introduced}`,source.position,source.velocity,[0,0,0],source.pieceType);
-        this.targeting.setTargets(this.field.targets());
+        if(this.bodies.size<MAX_LOOSE_PIECES)for(const source of this.field.releases(this.tick,[currentPose.x,currentPose.y,0]))if(this.bodies.size<MAX_LOOSE_PIECES)this.spawn(`source:${source.id}:${++this.introduced}`,source.position,source.velocity,[0,0,0],source.pieceType);
+        if(this.automaticTargeting)this.targeting.setTargets(this.field.targets());
         const velocity=this.robot.linvel();
         const aimHeading=this.targeting.update(this.pose(),{x:velocity.x,y:velocity.y,omega:this.robot.angvel().z},held,pressed);
         this.updateSubsystemColliders();
@@ -132,6 +143,7 @@ export class Simulation {
         // A touching scoring face can take ownership directly; other outtakes need physical clearance.
         for (const s of this.document.surfaces.filter(s => s.type === 'outtake' && this.tick >= (this.cooldown.get(s.id) ?? 0))) {
             const candidates = [...this.graph.tokens.values()].filter(t => t.node === s.id && !t.flight);
+            if (!candidates.length) continue;
             const frame = this.surfaceFrame(s);
             const spacing=Math.max(...candidates.map(t=>this.season.pieceTypes.find(p=>p.id===(t.pieceType ?? this.season.pieceTypes[0].id))!.radius),this.season.pieceTypes[0].radius)*2+.02;
             const offsets = outtakeOffsets(s.unitsX ?? 1, s.unitsY ?? 1, candidates.length, frame.axis,spacing);
@@ -141,21 +153,11 @@ export class Simulation {
                 const definition=this.season.pieceTypes.find(p=>p.id===(token.pieceType ?? this.season.pieceTypes[0].id))!;
                 const p = frame.center.map((n, i) => n + frame.normal[i] * (definition.radius + .045) + tangent[i]) as Vec3;
                 const pose=this.pose(),releaseRotation=multiply(orientation(pose.yaw+frame.b.yaw,frame.b.pitch,frame.b.roll),orientation(s.yaw,-s.pitch));
-                const shapes=pieceShapes(definition),mouth=frame.center.map((n,i)=>n+tangent[i]) as Vec3;
-                const handoff=this.field.tryReceive(token.id,definition.id,mouth,p,(plane,at)=>{
-                    const receiver=new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3);
-                    return shapes.some(shape=>{
-                        const contact=shape.contactShape({x:at[0],y:at[1],z:at[2]},releaseRotation,receiver,{x:plane.position[0],y:plane.position[1],z:plane.position[2]},plane.rotation,.002);
-                        return !!contact&&contact.distance<=.002;
-                    });
-                },definition.radius,(plane,from,to)=>{
-                    const receiver=new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3);
-                    return shapes.some(shape=>!!shape.castShape(
-                        {x:from[0],y:from[1],z:from[2]},releaseRotation,
-                        {x:to[0]-from[0],y:to[1]-from[1],z:to[2]-from[2]},
-                        receiver,{x:plane.position[0],y:plane.position[1],z:plane.position[2]},plane.rotation,
-                        {x:0,y:0,z:0},.002,1,true));
-                });
+                const piece=pieceShape(definition),shapeRotation=multiply(releaseRotation,piece.rotation),mouth=frame.center.map((n,i)=>n+tangent[i]) as Vec3;
+                const handoff=this.field.tryReceive(token.id,definition.id,mouth,p,(plane,at)=>this.touches(definition,releaseRotation,plane,at),definition.radius,(plane,from,to)=>!!piece.shape.castShape(
+                    vector(from),shapeRotation,{x:to[0]-from[0],y:to[1]-from[1],z:to[2]-from[2]},
+                    new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3),vector(plane.position),plane.rotation,
+                    {x:0,y:0,z:0},CONTACT_MARGIN,1,true));
                 if(handoff.kind==='accepted'){
                     this.graph.tokens.delete(token.id);this.pieceTypes.set(token.id,definition.id);
                     this.releases++;released++;this.scored++;this.score+=handoff.element.points;
@@ -166,7 +168,7 @@ export class Simulation {
                     this.blocked.push(`Blocked outtake: ${s.name} · ${handoff.element.name} ${handoff.kind==='full'?'is full':'does not accept '+definition.name}`);continue;
                 }
                 if(handoff.kind==='already-scored'){this.blocked.push(`Blocked outtake: ${s.name} · piece already scored`);continue;}
-                const blocked = shapes.some(shape=>this.world.intersectionWithShape({x:p[0],y:p[1],z:p[2]},releaseRotation,shape,undefined,PHYSICAL_QUERY_GROUPS));
+                const blocked = this.world.intersectionWithShape(vector(p),shapeRotation,piece.shape);
                 if (blocked) {
                     this.blocked.push(`Blocked outtake: ${s.name}`);
                     continue;
@@ -208,14 +210,10 @@ export class Simulation {
         }
         this.world.step();
         for (const [id,body] of this.bodies) {
-            const p=body.translation(),prev=this.previous.get(id)!,type=this.pieceTypes.get(id)!;
-            const goal=this.field.score(id,type,prev,[p.x,p.y,p.z],(plane,at)=>{
-                const shape=new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3);
-                for(const wall of pieceShapes(this.season.pieceTypes.find(p=>p.id===type)!)){
-                    const contact=wall.contactShape({x:at[0],y:at[1],z:at[2]},body.rotation(),shape,{x:plane.position[0],y:plane.position[1],z:plane.position[2]},plane.rotation,.002);
-                    if(contact&&contact.distance<=.002)return true;
-                }return false;
-            },this.season.pieceTypes.find(p=>p.id===type)!.radius);
+            // A resting piece was already checked where it stopped.
+            if(body.isSleeping())continue;
+            const p=body.translation(),prev=this.previous.get(id)!,type=this.pieceTypes.get(id)!,definition=this.definition(type);
+            const goal=this.field.score(id,type,prev,[p.x,p.y,p.z],(plane,at)=>this.touches(definition,body.rotation(),plane,at),definition.radius);
             if(goal){this.world.removeRigidBody(body);this.bodies.delete(id);this.released.delete(id);this.scored++;this.score+=goal.points;this.event('Scored '+id+' · '+goal.name);continue;}
             if (p.z < -2 || Math.abs(p.x) > 25 || Math.abs(p.y) > 25) {
                 this.world.removeRigidBody(body);
@@ -226,11 +224,14 @@ export class Simulation {
             }
         }
         for (const s of this.document.surfaces.filter(s => s.type === 'intake' && this.states.active(s))) {
+            const types=new Set(this.season.pieceTypes.map(p=>p.id).filter(type=>enabled(s,type)));
+            if(!types.size)continue;
+            const candidates=[...this.bodies].filter(([id])=>types.has(this.pieceTypes.get(id)!)).sort(([a],[b])=>a.localeCompare(b));
             let captured = false;
             for (const face of s.faces) {
                 const frame = this.surfaceFrame({ ...s, faces: [face] });
-                for (const [id, body] of [...this.bodies].sort(([a], [b]) => a.localeCompare(b))) {
-                    const type=this.pieceTypes.get(id)!,definition=this.season.pieceTypes.find(p=>p.id===type)!;if(!enabled(s,type))continue;
+                for (const [id, body] of candidates) {
+                    const type=this.pieceTypes.get(id)!,definition=this.definition(type);
                     const p = body.translation(), prev = this.previous.get(id) ?? [p.x, p.y, p.z];
                     const toLocal = (v: Vec3): Vec3 => frame.local(v.map((p,i)=>p-frame.center[i]) as Vec3);
                     const a = toLocal(prev), z = toLocal([p.x, p.y, p.z]), axis = frame.axis;
@@ -246,7 +247,7 @@ export class Simulation {
                     // Check the contact approach against solid field and other solid subsystem geometry.
                     const origin = { x: frame.center[0] + frame.normal[0] * 0.025, y: frame.center[1] + frame.normal[1] * 0.025, z: frame.center[2] + frame.normal[2] * 0.025 };
                     const delta = { x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z };
-                    const hit = this.world.castRay(new RAPIER.Ray(origin, delta), 1, true, undefined, PHYSICAL_QUERY_GROUPS, undefined, undefined, c => c.parent()?.handle !== body.handle);
+                    const hit = this.world.castRay(new RAPIER.Ray(origin, delta), 1, true, undefined, undefined, undefined, undefined, c => c.parent()?.handle !== body.handle);
                     if (hit)
                         continue;
                     if (this.graph.capture(id,s.id,this.tick,type)) {

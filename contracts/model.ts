@@ -1,6 +1,6 @@
-import {ensureStates,syncDefaults} from './states';
+import {ANY_STATE,ensureStates,syncDefaults} from './states';
 import { normalizeBinding } from './bindings';
-import {TRIGGERS, type Trigger} from './triggers';
+import {STATE_TRIGGERS,TRIGGERS,type StateTrigger,type Trigger} from './triggers';
 export type {Trigger} from './triggers';
 import {TARGETING_MODES,type TargetingMode} from './targeting';
 import type {FieldConfiguration} from './field';
@@ -22,7 +22,7 @@ export interface SubsystemState {
     capacity: number; ignoreCollision: boolean;
 }
 export type GraphRoute = [number,number][];
-export interface StateTransition {labelPosition?:number;route?:GraphRoute;id: string; source: string; target: string; key: string; trigger: Trigger; duration: number}
+export interface StateTransition {labelPosition?:number;route?:GraphRoute;id: string; source: string; target: string; key: string; trigger: StateTrigger; duration: number}
 export interface Subsystem {
     id: string;
     name: string;
@@ -101,7 +101,7 @@ export interface Issue {
     message: string;
 }
 export const DT = 1 / 120;
-export const ENGINE_VERSION = '0.12.0';
+export const ENGINE_VERSION = '0.13.0';
 export const id = () => crypto.randomUUID();
 export const clone = <T>(value: T): T => structuredClone(value);
 export const ticksFor = (seconds: number) => Math.max(1, Math.ceil(seconds / DT - 1e-9));
@@ -195,7 +195,7 @@ export function validate(d: RobotDocument): Issue[] {
         for (const state of sub.states) {
             if (state.targetingMode!==undefined&&!TARGETING_MODES.includes(state.targetingMode))error(state.id,'Unknown targeting mode.');
             if (state.targetingFreedom!==undefined&&(!Number.isFinite(state.targetingFreedom)||state.targetingFreedom<0||state.targetingFreedom>2*Math.PI))error(state.id,'Invalid targeting range.');
-            if (used.has(state.id) || !state.id || !state.name.trim() || state.name.length>100) error(sub.id,'State IDs and names must be valid and unique.');
+            if (used.has(state.id) || !state.id || state.id===ANY_STATE || !state.name.trim() || state.name.length>100) error(sub.id,'State IDs and names must be valid and unique.');
             used.add(state.id);
             if (![...state.position,...state.size,state.yaw,state.pitch,state.roll].every(Number.isFinite) || state.position.some(n=>Math.abs(n)>5) || state.size.some(n=>n<=0||n>3) || !validCapacities(d,state)) error(state.id,'State geometry or capacity is invalid.');
         }
@@ -205,7 +205,7 @@ export function validate(d: RobotDocument): Issue[] {
             const binding=edge.source+':'+normalizeBinding(edge.key);
             if(bindings.has(binding))error(edge.id,'Choose different keys for transitions leaving the same state.');
             bindings.add(binding);
-            if (used.has(edge.id) || !edge.id || edge.source===edge.target || !sub.states.some(s=>s.id===edge.source) || !sub.states.some(s=>s.id===edge.target) || !Number.isFinite(edge.duration) || edge.duration<0 || edge.duration>60 || !normalizeBinding(edge.key) || !TRIGGERS.includes(edge.trigger)) error(edge.id,'Invalid state transition.');
+            if (used.has(edge.id) || !edge.id || edge.source===edge.target || (edge.source!==ANY_STATE && !sub.states.some(s=>s.id===edge.source)) || !sub.states.some(s=>s.id===edge.target) || !Number.isFinite(edge.duration) || edge.duration<0 || edge.duration>60 || !normalizeBinding(edge.key) || !STATE_TRIGGERS.includes(edge.trigger)) error(edge.id,'Invalid state transition.');
             used.add(edge.id);
         }
     }
@@ -245,7 +245,7 @@ export function validate(d: RobotDocument): Issue[] {
             if (!Number.isFinite(e.duration) || e.duration < 0 || e.duration > 60)
                 error(e.id, 'Action transition time must be from 0 to 60 seconds.');
         } else positive(e.id, 'Transfer time', e.duration, 60);
-        if (!normalizeBinding(e.key))
+        if (e.trigger !== 'automatic' && !normalizeBinding(e.key))
             error(e.id, 'Choose a keyboard key.');
         if (!TRIGGERS.includes(e.trigger))
             error(e.id, 'Unknown trigger mode.');

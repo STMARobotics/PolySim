@@ -15,6 +15,8 @@ import type { Snapshot } from '../simulation/protocol';
 import { RenderProfile } from './render-profile';
 import { RenderFrames, blendYaw, blendSubsystemYaw } from './render-frames';
 import {pieceGeometry} from './piece-geometry';
+import {instancedBoxes} from './instanced-boxes';
+import {orientation} from '../contracts/geometry';
 
 export class Viewport {
     scene = new THREE.Scene();
@@ -218,8 +220,9 @@ export class Viewport {
             if (this.editing && e.button === 2 && Math.hypot(e.clientX - this.down[0], e.clientY - this.down[1]) < 5)
                 this.hit(e, true);
         });
-        this.renderer.setAnimationLoop(() => {
-            const now = performance.now(), dt = (now - this.lastFrame) / 1000;
+        this.renderer.setAnimationLoop(now => {
+            // The display's own frame time: the callback can start late by varying amounts.
+            const dt = Math.max(0, now - this.lastFrame) / 1000;
             this.lastFrame = now;
             if (!host.clientWidth || !host.clientHeight)
                 return;
@@ -272,9 +275,9 @@ export class Viewport {
     private makeField() {
         const season=seasonFor(this.document?.seasonId ?? 'practice-balls');if(this.fieldSeason===season.id)return;this.fieldSeason=season.id;
         this.disposeGroup(this.fieldVisual);this.scene.add(this.fieldVisual,this.scoringVisual);
-        box(0,0,-.08,season.length,season.width,.16,0x203750,this.fieldVisual);
+        const solids=instancedBoxes([{position:[0,0,-.08],size:[season.length,season.width,.16],rotation:orientation(0),color:0x203750},...season.geometry.map(g=>({position:g.position,size:g.size,rotation:orientation(g.yaw ?? 0,g.pitch,g.roll),color:g.color}))],new THREE.MeshStandardMaterial({roughness:.83}));
+        solids.castShadow=solids.receiveShadow=true;this.fieldVisual.add(solids);
         const grid=new THREE.GridHelper(season.length,36,0x4b6c92,0x2b455f);grid.rotation.x=Math.PI/2;grid.position.z=.006;grid.scale.z=season.width/season.length;this.fieldVisual.add(grid);
-        for(const g of season.geometry){const mesh=box(...g.position,...g.size,g.color,this.fieldVisual);mesh.rotation.set(g.roll ?? 0,g.pitch ?? 0,g.yaw ?? 0,'ZYX');}
         for(const [id,mesh] of this.pieceMeshes){this.balls.remove(mesh);mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();mesh.dispose();}this.pieceMeshes.clear();
         for(const type of season.pieceTypes){const mesh=new THREE.InstancedMesh(pieceGeometry(type),new THREE.MeshStandardMaterial({color:type.color,roughness:.7}),256);mesh.castShadow=true;mesh.frustumCulled=false;mesh.count=0;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);this.pieceMeshes.set(type.id,mesh);this.balls.add(mesh);}
         this.driverEye.set(...stationCameraPosition(this.station,season.length,season.width));
@@ -287,7 +290,21 @@ export class Viewport {
     }
     private renderScoring() {
         this.disposeGroup(this.scoringVisual);this.fieldMeshes.clear();this.fieldFills.clear();
-        for(const goal of this.document?.field?.scoringElements ?? []) {
+        const goals=this.document?.field?.scoringElements ?? [];
+        if(!this.fieldEditing){
+            // Only Field editing needs individually selectable receivers.
+            if(!goals.length)return;
+            this.scoringVisual.add(
+                instancedBoxes(goals.map(g=>({position:g.position,size:g.size,rotation:orientation(g.yaw,g.pitch,g.roll)})),new THREE.MeshBasicMaterial({color:0x567ba8,wireframe:true,transparent:true,opacity:.18})),
+                instancedBoxes(goals.flatMap(scoringPlanes),new THREE.MeshBasicMaterial({color:0xffd348,transparent:true,opacity:.12,depthWrite:false})));
+            for(const goal of goals){
+                const anchor=new THREE.Group();anchor.position.set(...goal.position);anchor.rotation.set(goal.roll,goal.pitch,goal.yaw,'ZYX');
+                const fill=new THREE.Mesh(new THREE.BoxGeometry(...goal.size),new THREE.MeshBasicMaterial({color:0xffd348,transparent:true,opacity:.7}));fill.visible=false;
+                anchor.add(fill);this.scoringVisual.add(anchor);this.fieldFills.set(goal.id,fill);
+            }
+            return;
+        }
+        for(const goal of goals) {
             const group=new THREE.Group();group.position.set(...goal.position);group.rotation.set(goal.roll,goal.pitch,goal.yaw,'ZYX');this.scoringVisual.add(group);
             const selected=this.fieldEditing&&(goal.id===this.selected||goal.surfaces.some(s=>s.id===this.selected));
             const mesh=new THREE.Mesh(new THREE.BoxGeometry(...goal.size),new THREE.MeshBasicMaterial({color:selected?0xffd348:0x567ba8,wireframe:true,transparent:true,opacity:selected?1:this.fieldEditing?.65:.18}));group.add(mesh);
@@ -306,6 +323,7 @@ export class Viewport {
                 o.geometry.dispose();
                 for (const m of Array.isArray(o.material) ? o.material : [o.material])
                     m.dispose();
+                if (o instanceof THREE.InstancedMesh) o.dispose();
             }
         });
         group.clear();
@@ -348,6 +366,8 @@ export class Viewport {
         this.resetPose();
         this.previewArc();
         this.refreshTransform();
+        // Build shaders for hidden parts now, not when the first piece is picked up or scored.
+        if (this.driver) this.renderer.compile(this.scene, this.camera);
     }
     private previewArc() {
         if(!this.document)return;
@@ -378,6 +398,7 @@ export class Viewport {
     }
     update(s: Snapshot) {
         this.frames.push(s, performance.now());
+        if (s.timing && this.profile) this.profile.physics = s.timing;
         const counts = new Map<string, number>();
         for (const token of s.tokens) counts.set(token.owner, (counts.get(token.owner) ?? 0) + 1);
         for (const block of this.document?.subsystems ?? []) {
@@ -391,7 +412,6 @@ export class Viewport {
             }
         }
         for(const row of s.fieldInventory ?? []){const goal=this.document?.field?.scoringElements.find(g=>g.id===row.element),fill=this.fieldFills.get(row.element);if(!goal||!fill)continue;const f=Math.min(1,row.pieces.length/goal.capacity);fill.visible=f>0;fill.scale.z=f;fill.position.z=-goal.size[2]/2+goal.size[2]*f/2;}
-        this.frameGeometry=s.subsystems;this.previewArc();
     }
     actionTarget(x:number,y:number,valid:(owner:string,face:Face)=>boolean) {
         if(!this.editing||this.driver)return;
@@ -456,6 +476,8 @@ export class Viewport {
             }
             this.camera.lookAt(this.controls.target);
         }
+        // Integrated graphics need the headroom while driving; Edit keeps the sharper image.
+        if (on !== this.driver) this.renderer.setPixelRatio(Math.min(devicePixelRatio, on ? 1 : 1.5));
         this.station = station;
         this.driver = on;
 
@@ -474,9 +496,10 @@ export class Viewport {
         this.lastFrame = performance.now();
     }
     private animateSnapshot(now: number) {
+        this.frames.advance(now);
         const frame = this.frames.current, previous = this.frames.previous;
         if (!frame || !previous) return;
-        const alpha = this.frames.alpha(now);
+        const alpha = this.frames.alpha;
         this.robot.position.set(previous.pose.x + (frame.pose.x - previous.pose.x) * alpha, previous.pose.y + (frame.pose.y - previous.pose.y) * alpha, 0);
         this.robot.rotation.z = blendYaw(previous.pose.yaw, frame.pose.yaw, alpha);
         if(frame.subsystems) {

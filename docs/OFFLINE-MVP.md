@@ -82,6 +82,7 @@ The offline scope above is retained for the explicit offline build. The default 
 
 - Named subsystem states contain geometry (including pitch/roll), capacity, collision behavior and state-specific actions. Exactly one default is mandatory. UI accordion allows one open state; state list order is immaterial.
 - States graph is scoped to one selected subsystem, with draggable nodes/ports, bindings, trigger modes and timed transitions. Smoothstep geometry changes run at 120 Hz and interpolate visually between snapshots. Collision shapes follow the same geometry.
+- Every States graph includes an output-only Any State node whose transitions can start from any current state.
 - Transitions reserve the lower capacity while moving; blocked capacity or in-use action pieces prevent a switch. State action routes are inactive during movement; no pieces are deleted or teleported by a state change.
 - Solid boxes are the default for newly created robots. Legacy solid flags migrate without changes. Ignore collision is the inverse property exposed in each state.
 - Inches inputs step by 0.5; speed is m/s and acceleration m/s². Drag-and-drop face assignment replaces the subsystem face dropdown. Launch previews cover all faces, 3D rotations, active outtakes and grid cells. Preview excludes collision and inherited drive/actuator velocities.
@@ -98,6 +99,7 @@ The offline scope above is retained for the explicit offline build. The default 
 ## 0.11 released-key transitions
 
 - State and Travel Path trigger selectors include Not Pressed. It continuously permits new work while the assigned key is released, including at startup.
+- Travel Path trigger selectors also include Automatic, which always permits new work and hides the Key setting.
 - Shared trigger evaluation covers state transitions, subsystem transfers, intake capture and outtake staging. Existing timing, capacity, cooldown and state-activity rules remain in force.
 - Trigger values round-trip through JSON and the authenticated API. The client checks the server's `not-pressed-trigger` capability before saving a design that uses it.
 

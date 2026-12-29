@@ -1,4 +1,26 @@
-# Pile collision performance · 0.16
+# Pile collision performance
+
+## Engine 0.13: one collider per piece
+
+The 0.16 design below still gave each Coral 25 colliders and ran 48-part scoring queries. On a slower PC that exceeded the 8.33 ms tick budget as soon as the robot pushed a pile, and Drive paused with "worker fell behind".
+
+Every game piece is now a single primitive for collision, scoring and release clearance; Coral is a solid cylinder. The robot no longer uses CCD (game pieces still do), the solver runs two iterations instead of four, resting pieces skip scoring checks, distant scoring faces are rejected before any allocation, and human-player feeding pauses at 60 loose pieces. Physics stays at 120 Hz.
+
+Mean / p95 milliseconds per tick, both engines measured back to back on the same PC, 240 ticks each:
+
+| Scene | 0.12 | 0.13 |
+| --- | --- | --- |
+| Pile, 18 Coral | 13.36 / 21.13 | 2.36 / 6.14 |
+| Pile, 36 Coral | 19.91 / 31.45 | 2.64 / 4.50 |
+| Pile, 36 mixed | 10.04 / 17.43 | 2.97 / 4.54 |
+| 18 Coral around the reef | 3.34 / 8.93 | 0.48 / 1.03 |
+| Default field, driving | 1.33 / 2.52 | 0.56 / 1.11 |
+
+Accuracy given up: Coral cannot thread onto a post, and a scoring face inside its bore counts as contact.
+
+When a device still cannot keep up, the host limits each batch of ticks by elapsed time and drops real-time backlog over 50 ms. The run plays in slow motion and reports it; no physics tick is skipped, so replays remain deterministic.
+
+## Previous design (0.16, superseded)
 
 The reproduced failure was physics contact work. Every Coral had 48 convex wall colliders and CCD enabled. Pushing several together made the engine consider large numbers of thin-wall pairs and repeated sweeps. A deliberately crowded 18-Coral case averaged 641.27 ms per tick before the change; most of that was inside Rapier's world step.
 

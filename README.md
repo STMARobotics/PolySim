@@ -26,6 +26,10 @@ In **Edit → Field**, click a scoring box directly in the 3D view to select it.
 
 Coral renders as an open 4-inch-bore, 4.5-inch-outer-diameter pipe. Scoring and spawn-clearance queries use 48 convex wall prisms. Dynamic field/robot contact uses 24 overlapping tangent wall boxes, preserving the bore, mass and release orientation with less than 0.5 mm outer-radius error. Algae remains an analytic sphere for collision and uses a smoother display mesh. These are rigid-body models; material flex/deformation remains outside the simulation.
 
+### Simplified physics (engine 0.13)
+
+Coral now uses one solid cylinder for collision, scoring and release clearance, replacing the open wall shell described in the older notes below. It still renders as an open pipe, but it cannot thread onto a post. Human-player releases pause at 60 loose pieces. If a device cannot keep up, Drive runs in slow motion and shows **Simulation running slower**; it no longer pauses with an error.
+
 ### Direct scoring placements (0.15)
 
 Outtakes can place pieces directly into scoring elements. At release, the engine tests the actual piece shape against assigned scoring faces across the short path from the action face to the release position. A compatible receiver with capacity takes ownership immediately, awards its points and fills its inventory; no overlapping physics body is spawned. Hollow Coral uses its pipe walls, so an object inside its empty bore does not count as contact.
@@ -137,7 +141,7 @@ The offline build needs no account or backend. The default hosted build requires
 
 Intake → owner and owner → outtake links are created automatically and cannot be deleted independently. Each transition owns its key, trigger and travel time. Time defaults to 0 seconds (Instant) and can be increased to 60 seconds. Select a connection label in Graph to edit these settings. Labels sit on the connection with the key on the first line and time on the second. New actions are named **<owner name> Action**. Legacy surface bindings migrate into missing transitions; existing transition settings take precedence. Timed transfers finish after the key is released, and intake transit still occupies owner capacity.
 
-Physics remains fixed at 120 Hz. Robot and game-piece poses interpolate on every display frame instead of jumping at the roughly 25–30 Hz snapshot rate. Piece meshes share one instanced draw, shadows use a 1024 map, display resolution is capped at 1.5×, Drive avoids hidden graph rebuilds, and live snapshots send only new recorded inputs. Paused snapshots retain complete replay data.
+Physics remains fixed at 120 Hz. Robot and game-piece poses interpolate on every display frame instead of jumping at the roughly 25–30 Hz snapshot rate. Piece meshes share one instanced draw, shadows use a 1024 map, display resolution is capped at 1.5× (1× in Drive), static field boxes and receiver overlays are instanced, Drive avoids hidden graph rebuilds, and live snapshots send only new recorded inputs. Paused snapshots retain complete replay data.
 
 For local performance checks, append `?profile=1` to show frame-rate diagnostics. Add `&simulation=local` to test the same in-page physics backend used by the standalone file. The Atlas sample measured 99.5–100.1 fps at 1280×544 with the local backend, with 95th-percentile frame times of 10.8–15.1 ms. These measurements are environment-specific; 60 fps corresponds to 16.7 ms per frame. Your Test backup's physics benchmark averaged 0.184 ms per 120 Hz tick. See the packaged performance report for details.
 
@@ -145,7 +149,7 @@ For local performance checks, append `?profile=1` to show frame-rate diagnostics
 
 Each subsystem has named states with position, dimensions, yaw/pitch/roll, capacity, collision settings and state-specific action surfaces. Use the state accordion to edit one state at a time, and **Add state** below the list. Exactly one state per subsystem is the startup default. Setting another default replaces the previous choice with a warning; removing or unchecking the only default is blocked.
 
-In **Graph**, choose **Travel Path** for material flow or **States** for the selected subsystem's state machine. Drag between state ports, then select the connection to set its key, trigger and transition time. State list order does not affect execution. State transitions ease position, dimensions and all three rotation angles while updating collision geometry and rendering smoothly between snapshots. A transition that would exceed the destination capacity or orphan pieces in an action is blocked with a status message. Actions pause while geometry is transitioning.
+In **Graph**, choose **Travel Path** for material flow or **States** for the selected subsystem's state machine. Drag between state ports, then select the connection to set its key, trigger and transition time. Every subsystem also has an **Any State** node with only an exit port: its transitions can start from whichever state is current. If the current state has its own transition for the same input, that one runs instead. Any State never restarts the state it is already in, and like other transitions it waits for one in progress to finish. State list order does not affect execution. State transitions ease position, dimensions and all three rotation angles while updating collision geometry and rendering smoothly between snapshots. A transition that would exceed the destination capacity or orphan pieces in an action is blocked with a status message. Actions pause while geometry is transitioning.
 
 ## Editor refinements (0.10)
 
@@ -155,7 +159,7 @@ Drag an Intake/Outtake button to draw a raised beam toward the cursor. It snaps 
 
 ## Transition triggers (0.11)
 
-Both **Travel Path** and **States** transitions offer **Hold**, **Press**, and **Not Pressed**. Hold permits new work while the assigned key is down; Press permits new work on its initial press. Not Pressed continuously permits new work while the key is released, including startup. Existing time, capacity and action-interval limits still apply, and a timed transition completes even if its key changes afterward. For example, use Hold to extend a subsystem and Not Pressed on a reverse transition with the same key to return it when released. Hosted saves require the server's `not-pressed-trigger` capability.
+Both **Travel Path** and **States** transitions offer **Hold**, **Press**, and **Not Pressed**. Travel Path also offers **Automatic**, which needs no key and always permits new work; its Key setting is hidden and the saved key returns if you choose another trigger. Hold permits new work while the assigned key is down; Press permits new work on its initial press. Not Pressed continuously permits new work while the key is released, including startup. Existing time, capacity and action-interval limits still apply, and a timed transition completes even if its key changes afterward. For example, use Hold to extend a subsystem and Not Pressed on a reverse transition with the same key to return it when released. Hosted saves require the server's `not-pressed-trigger` capability.
 
 ## Subsystem targeting (0.12)
 
@@ -163,7 +167,7 @@ Open a state and choose **Targeting Mode**. Each state can set its own mode and 
 
 - **Turret:** continuously points the subsystem's outtake bore toward the nearest valid scoring target during play. Without an outtake, its local +X axis is used.
 - **SOTM Turret:** uses bounded flight-time iteration to lead that target against the robot's current translation and angular point velocity. It uses the outtake's configured speed and elevation.
-- **Aim with Drivetrain:** automatically turns the chassis while an owned action is engaged, retaining driver translation. Hold and Press action keys engage aiming while held; Not Pressed engages it while released. Pending action transfers also keep aiming engaged. No ready piece is required. Inactive-state actions do not engage aiming.
+- **Aim with Drivetrain:** automatically turns the chassis while an owned action is engaged, retaining driver translation. Hold and Press action keys engage aiming while held; Not Pressed engages it while released; Automatic engages it all the time. Pending action transfers also keep aiming engaged. No ready piece is required. Inactive-state actions do not engage aiming.
 - **Manual:** leaves geometry under its state settings and turning under driver control.
 
 Turrets rotate about a field-vertical axis through the subsystem center, retaining position, pitch and roll. Both turret modes expose **Degrees of freedom**, a total range from 0–360°, default 360°. The range is centered on the startup state's saved yaw relative to the chassis: 120° allows ±60°. That reference remains fixed across state changes. Collision shapes and rendered geometry follow the same aimed yaw. A limited turret clamps at its stop; tracking does not bypass the limit.

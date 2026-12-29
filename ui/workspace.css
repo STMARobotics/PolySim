@@ -438,3 +438,5 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 #app .tree-row>span:nth-child(2),#app .selected-subsystem-name input{font-size:21px}
 #app .graph-node.subsystem .node-name{font-size:18px}
 #app .graph-node.subsystem .node-info{font-size:12px}
+
+.graph-node.any-state>rect:first-of-type{stroke-dasharray:6 4}

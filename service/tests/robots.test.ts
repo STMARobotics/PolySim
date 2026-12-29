@@ -59,7 +59,7 @@ test('authenticated API advertises Not Pressed and persists it in state and trav
     sub.stateTransitions!.push({id:'return',source:sub.states![0].id,target:to.id,key:'space',trigger:'not-pressed',duration:.25});
     document.edges[1].trigger='not-pressed';
     const manifest=await f.app.handle(request('/api/seasons/practice-balls','GET',undefined,session));
-    assert.equal(manifest.statusCode,200);assert.ok(JSON.parse(manifest.body).capabilities.includes('not-pressed-trigger'));
+    assert.equal(manifest.statusCode,200);assert.ok(JSON.parse(manifest.body).capabilities.includes('not-pressed-trigger'));assert.ok(JSON.parse(manifest.body).capabilities.includes('automatic-trigger'));assert.ok(JSON.parse(manifest.body).capabilities.includes('any-state-transitions'));
     const created=await f.app.handle(request('/api/robots','POST',{document},{...session,...key()}));
     assert.equal(created.statusCode,201);assert.equal(JSON.parse(created.body).runnable,true);
     const read=await f.app.handle(request('/api/robots/'+document.id,'GET',undefined,session));

@@ -1,6 +1,9 @@
 import {pieceTypesFor} from '../seasons/registry';
 import {clone,id,type RobotDocument,type Subsystem,type SubsystemState} from './model';
 import {DEFAULT_TARGETING_FREEDOM} from './targeting';
+// Reserved transition source meaning "whichever state is current". It is never a stored state.
+export const ANY_STATE='any-state';
+export const stateNodeName=(sub:Subsystem,node:string)=>node===ANY_STATE?'Any State':sub.states?.find(s=>s.id===node)?.name??'Unknown state';
 export function stateName(value:string) {
     const base=value.trim().replace(/(?:\s+state)+$/i,'').trim();
     return `${(!base || /^state$/i.test(base) ? 'Untitled' : base).slice(0,94).trimEnd()} State`;
@@ -44,7 +47,7 @@ export function addState(d:RobotDocument,sub:Subsystem,source:SubsystemState) {
     return state;
 }
 export function duplicateSubsystem(d:RobotDocument,original:Subsystem) {
-    const sub=clone(original),states=new Map(original.states!.map(s=>[s.id,id()]));
+    const sub=clone(original),states=new Map([...original.states!.map((s):[string,string]=>[s.id,id()]),[ANY_STATE,ANY_STATE]]);
     sub.id=id();sub.name+=' copy';sub.states=sub.states!.map(s=>({...s,id:states.get(s.id)!,position:[s.position[0],s.position[1]+.4,s.position[2]]}));
     sub.stateTransitions=sub.stateTransitions!.map(e=>({...e,id:id(),source:states.get(e.source)!,target:states.get(e.target)!}));
     sub.stateLayout=Object.fromEntries(Object.entries(sub.stateLayout ?? {}).map(([key,p])=>[states.get(key)!,p]));

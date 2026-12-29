@@ -100,7 +100,7 @@ test('typed outtakes retain physical piece shape and identity',()=>{
   sim.robot.setTranslation({x:-3,y:1.8,z:0},true);sim.step(input());
   for(const type of ['coral','algae'])sim.graph.tokens.set(type,{id:type,pieceType:type,node:'launcher',owner:'launcher',arrived:0,captured:0});
   sim.step(input(['a']));assert.equal(sim.releases,1);assert.ok(sim.bodies.get('algae')!.collider(0).shape instanceof RAPIER.Ball);assert.ok(sim.graph.tokens.has('coral'));assert.equal(sim.snapshot().pieces.find(p=>p.id==='algae')!.type,'algae');
-   for(let i=0;i<31;i++)sim.step(input(['c']));assert.ok(sim.bodies.get('coral')!.collider(0).shape instanceof RAPIER.Cuboid);assert.ok(Math.abs(sim.bodies.get('coral')!.rotation().y)>.05);
+   for(let i=0;i<31;i++)sim.step(input(['c']));assert.ok(sim.bodies.get('coral')!.collider(0).shape instanceof RAPIER.Cylinder);assert.ok(Math.abs(sim.bodies.get('coral')!.rotation().y)>.05);
  }finally{sim.free();}
 });
 

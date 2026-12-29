@@ -1,6 +1,6 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
-import {triggerActive,type Trigger} from '../contracts/triggers';
+import {triggerActive,type StateTrigger,type Trigger} from '../contracts/triggers';
 import {sampleRobot,practice} from '../seasons/practice';
 import {ensureStates,addState} from '../contracts/states';
 import {parseDocument,validate} from '../contracts/model';
@@ -86,6 +86,6 @@ test('imports and backend saves preserve Not Pressed for both graphs and reject 
     const loaded=parseDocument(JSON.parse(JSON.stringify(d))),saved=documentInput(loaded);
     assert.equal(saved.runnable,true);assert.equal(saved.document.edges[1].trigger,'not-pressed');
     assert.equal(saved.document.subsystems[0].stateTransitions![0].trigger,'not-pressed');
-    const bad=structuredClone(d);bad.edges[1].trigger='unknown' as Trigger;bad.subsystems[0].stateTransitions![0].trigger='unknown' as Trigger;
+    const bad=structuredClone(d);bad.edges[1].trigger='unknown' as Trigger;bad.subsystems[0].stateTransitions![0].trigger='unknown' as StateTrigger;
     assert.ok(validate(bad).filter(i=>i.level==='error').length>=2);assert.throws(()=>documentInput(bad));
 });

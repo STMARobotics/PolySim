@@ -78,7 +78,7 @@ export class SimulationClient {
                 // Host snapshots already own all their data; avoid cloning every
                 // piece, metric and input a second time in file compatibility mode.
                 queueMicrotask(() => this.receive(data));
-            });
+            }, 6); // Leave most of each display frame for rendering on this shared thread.
             if (this.init) void this.local.handle(structuredClone(this.init));
         } catch (error) {
             this.onerror?.(error instanceof Error ? error : new Error(String(error)));

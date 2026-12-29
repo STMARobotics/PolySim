@@ -17,8 +17,9 @@ export class FieldEngine {
  inventory=new Map<string,{id:string;type:string}[]>();
  private consumed=new Set<string>();
  private planes:ScoringPlane[];
+ private accepts=new Map<string,string[]>();
  private nextRelease=new Map<string,number>();
- constructor(private configuration:FieldConfiguration){this.planes=configuration.scoringElements.flatMap(scoringPlanes);for(const g of configuration.scoringElements)this.inventory.set(g.id,[]);}
+ constructor(private configuration:FieldConfiguration){this.planes=configuration.scoringElements.flatMap(scoringPlanes);for(const g of configuration.scoringElements){this.inventory.set(g.id,[]);this.accepts.set(g.id,[...new Set(g.surfaces.flatMap(s=>s.accepts).filter(t=>g.accepts.includes(t)))]);}}
  score(id:string,type:string,previous:Vec3,current:Vec3,contact:(plane:ScoringPlane,position:Vec3)=>boolean,pieceRadius=.25) {
   const result=this.receive(id,type,previous,current,contact,pieceRadius,false);
   return result.kind==='accepted'?result.element:undefined;
@@ -29,12 +30,15 @@ export class FieldEngine {
  private receive(id:string,type:string,previous:Vec3,current:Vec3,contact:(plane:ScoringPlane,position:Vec3)=>boolean,pieceRadius:number,reportRejected:boolean,sweep?:(plane:ScoringPlane,previous:Vec3,current:Vec3)=>boolean):ReceiveResult {
   if(this.consumed.has(id))return {kind:'already-scored'};
   let rejected:ReceiveResult={kind:'none'};
+  const [px,py,pz]=previous,dx=current[0]-px,dy=current[1]-py,dz=current[2]-pz,length2=dx*dx+dy*dy+dz*dz;
   for(const plane of this.planes) {
+   // Reject distant faces first, without allocating: this runs for every moving piece and face.
+   const ox=plane.position[0]-px,oy=plane.position[1]-py,oz=plane.position[2]-pz,reach=plane.radius+pieceRadius+.002;
+   const t=length2?Math.max(0,Math.min(1,(ox*dx+oy*dy+oz*dz)/length2)):0,ex=ox-dx*t,ey=oy-dy*t,ez=oz-dz*t;
+   if(ex*ex+ey*ey+ez*ez>reach*reach)continue;
    const g=plane.element,stored=this.inventory.get(g.id)!;
    const compatible=g.accepts.includes(type)&&plane.surface.accepts.includes(type),full=stored.length>=g.capacity;
    if(!reportRejected&&(!compatible||full))continue;
-   const delta=current.map((v,i)=>v-previous[i]),length2=delta.reduce((sum,v)=>sum+v*v,0),t=length2?Math.max(0,Math.min(1,plane.position.reduce((sum,v,i)=>sum+(v-previous[i])*delta[i],0)/length2)):0;
-   if(plane.position.reduce((sum,v,i)=>sum+(v-previous[i]-delta[i]*t)**2,0)>(plane.radius+pieceRadius+.002)**2)continue;
    let touching=contact(plane,current);
    if(!touching&&reportRejected)touching=contact(plane,previous);
    if(!touching&&sweep)touching=sweep(plane,previous,current);
@@ -57,6 +61,6 @@ export class FieldEngine {
    this.nextRelease.set(source.id,tick+Math.max(1,Math.ceil(source.cooldown*120)));return true;
   });
  }
- targets():ScoringTarget[]{return this.configuration.scoringElements.map(g=>({id:g.id,position:g.position,valid:g.points>0&&g.surfaces.length>0&&(this.inventory.get(g.id)?.length ?? 0)<g.capacity,accepts:[...new Set(g.surfaces.flatMap(s=>s.accepts).filter(t=>g.accepts.includes(t)))]}));}
+ targets():ScoringTarget[]{return this.configuration.scoringElements.map(g=>({id:g.id,position:g.position,valid:g.points>0&&g.surfaces.length>0&&(this.inventory.get(g.id)?.length ?? 0)<g.capacity,accepts:this.accepts.get(g.id)!}));}
  snapshot(){return [...this.inventory].map(([element,pieces])=>({element,pieces:structuredClone(pieces)}));}
 }

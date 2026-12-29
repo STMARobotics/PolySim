@@ -4,11 +4,11 @@ import {ensureField} from '../contracts/field-validation';
 import {seasons,seasonFor,pieceTypesFor,acceptedTypes,createSeasonRobot} from '../seasons/registry';
 import {fieldTree,fieldInspector} from './field-editor';
 import {snapDocumentInches} from '../contracts/inch-grid';
-import {TRIGGER_OPTIONS} from '../contracts/triggers';
+import {activeBinding,STATE_TRIGGER_OPTIONS,TRIGGER_OPTIONS} from '../contracts/triggers';
 import {TARGETING_OPTIONS,isTurretMode,DEFAULT_TARGETING_FREEDOM} from '../contracts/targeting';
 import {ActionBeam} from './action-beam';
 import {subsystemTree} from './tree-model';
-import {ensureStates,syncDefaults,previewDocument,addState,duplicateSubsystem} from '../contracts/states';
+import {ANY_STATE,stateNodeName,ensureStates,syncDefaults,previewDocument,addState,duplicateSubsystem} from '../contracts/states';
 import './style.css';
 import './workspace.css';
 import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, id, nodeName, parseDocument, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
@@ -17,6 +17,7 @@ import type { Controls, FromWorker, Snapshot, ToWorker, InputFrame } from '../si
 import {robotPreview} from './robot-preview';
 import { Viewport } from './viewport';
 import { esc, GraphView } from './graph-view';
+import { stateGraph } from './graph-model';
 import { download, readDraft, readRobots, readRuns, saveDraft, saveRobot, saveRun, type SavedRun, readCloudRevisions, writeCloudRevision } from './storage';
 import { cloudEnabled, cloudLibrary, cloudRobot, saveShared, sharedRevision, signedInUser, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
 import { metricsCSV } from './report';
@@ -124,7 +125,7 @@ const select = (which: string) => {
 const currentState=(sub:typeof doc.subsystems[number])=>sub.states!.find(s=>s.id===openStates[sub.id]) ?? sub.states!.find(s=>s.isDefault)!;
 function stateGraphDocument():RobotDocument {
     const sub=doc.subsystems.find(s=>s.id===stateOwner);
-    return {...doc,subsystems:(sub?.states ?? []).map(state=>({id:state.id,name:state.name,states:[state],position:state.position,size:state.size,yaw:state.yaw,capacity:state.capacity,solid:!state.ignoreCollision})),surfaces:[],edges:(sub?.stateTransitions ?? []).map(e=>({...e,priority:0,concurrency:1})),layout:sub?.stateLayout ?? {}};
+    return stateGraph(doc,sub);
 }
 function selectGraph(which:string) {
     if(graphMode==='travel'){select(which);return;}
@@ -172,7 +173,7 @@ catch (e) {
 }
 const graph = new GraphView($('#graph'), selectGraph, (which,p)=>commit(d=>{if(graphMode==='travel')d.layout[which]=p;else d.subsystems.find(s=>s.id===stateOwner)!.stateLayout![which]=p;}), (a,b,type)=>{
     if(graphMode==='travel'){addConnection(a,b,type);return;}
-    const sub=doc.subsystems.find(s=>s.id===stateOwner);if(!sub||a===b||!sub.states!.some(s=>s.id===a)||!sub.states!.some(s=>s.id===b))return;
+    const sub=doc.subsystems.find(s=>s.id===stateOwner);if(!sub||a===b||(a!==ANY_STATE&&!sub.states!.some(s=>s.id===a))||!sub.states!.some(s=>s.id===b))return;
     if(sub.stateTransitions!.some(e=>e.source===a&&e.target===b)){toast('That state transition already exists.');return;}
     commit(d=>{const edge={id:id(),source:a,target:b,duration:.5,key:'u',trigger:'press' as const};d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!.push(edge);stateEdgeSelection=edge.id;selected=stateOwner;});
 }, which=>{selectGraph(which);setPropertiesVisible(true);},(which,route)=>commit(d=>{const edges=graphMode==='travel'?d.edges:d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!;const edge=edges.find(e=>e.id===which);if(edge){if(route)edge.route=route;else delete edge.route;if(graphMode==='travel')selected=which;else stateEdgeSelection=which;}}),(which,position)=>commit(d=>{const edge=(graphMode==='travel'?d.edges:d.subsystems.find(s=>s.id===stateOwner)!.stateTransitions!).find(e=>e.id===which);if(edge){edge.labelPosition=position;if(graphMode==='travel')selected=which;else stateEdgeSelection=which;}}));
@@ -405,9 +406,13 @@ function renderInspector() {
         heading.innerHTML=context?`<input id="inspector-name" aria-label="Field element name" value="${esc(context.name)}" maxlength="100" ${mode!=='edit'?'disabled':''}/>`:'<span>Field</span>';
         const fieldName=heading.querySelector<HTMLInputElement>('input');fieldName?.addEventListener('change',()=>{const name=fieldName.value.trim();if(!name){toast('A field element name is required.');fieldName.value=context!.name;return;}commit(d=>{(d.field!.scoringElements.find(g=>g.id===context!.id) ?? d.field!.sources.find(g=>g.id===context!.id))!.name=name;});});fieldName?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();fieldName.blur();}if(event.key==='Escape'){fieldName.value=context!.name;fieldName.blur();}});
     }
+    else if (sub && stateEdgeSelection===ANY_STATE) {
+        const links=sub.stateTransitions!.filter(e=>e.source===ANY_STATE);
+        html+=section('Any State',`<div class="route-card">${links.length?'These can start in any state.':'Drag from its port to a state. That transition can then start in any state.'}</div>`+links.map(e=>button('edit-transition:'+e.id,'Any State → '+esc(stateNodeName(sub,e.target)),'wide')).join(''));
+    }
     else if (sub && stateEdgeSelection) {
         const edge=sub.stateTransitions!.find(e=>e.id===stateEdgeSelection);
-        if(edge)html+=section('State transition',`<div class="route-card">${esc(sub.states!.find(s=>s.id===edge.source)?.name)} → ${esc(sub.states!.find(s=>s.id===edge.target)?.name)}</div>`+bindingField('stateEdge.key',edge.key)+dropdown('Trigger','stateEdge.trigger',edge.trigger,TRIGGER_OPTIONS)+field('Transition time · s','stateEdge.duration',edge.duration)+button('delete-state-edge','Remove transition','danger wide'));
+        if(edge)html+=section('State transition',`<div class="route-card">${esc(stateNodeName(sub,edge.source))} → ${esc(stateNodeName(sub,edge.target))}</div>`+bindingField('stateEdge.key',edge.key)+dropdown('Trigger','stateEdge.trigger',edge.trigger,STATE_TRIGGER_OPTIONS)+field('Transition time · s','stateEdge.duration',edge.duration)+button('delete-state-edge','Remove transition','danger wide'));
     }
     else if (sub) {
         html+=`<div class="states-list">${sub.states!.map(state=>{
@@ -432,7 +437,7 @@ function renderInspector() {
     else if (edge) {
         const action = surfaceForEdge(doc, edge);
         html += section(action ? 'Action transition' : 'Directed transfer', `<div class="route-card"><span>${esc(nodeName(doc, edge.source))}</span><span class="muted">to</span><span>${esc(nodeName(doc, edge.target))}</span></div>` + field('Travel time · s', 'edge.duration', edge.duration) + `<p class="help-text">${edge.duration === 0 ? 'Instant · no delay.' : `Effective: ${ticksFor(edge.duration)} ticks · ${(ticksFor(edge.duration) * DT).toFixed(4)} s at 120 Hz.`}</p>`);
-        html += section('Scheduling', (action?'<p class="help-text">'+esc(pieceTypesFor(doc).find(p=>p.id===edge.pieceType)?.name ?? pieceTypesFor(doc)[0].name)+'</p>':dropdown('Game piece','edge.pieceType',edge.pieceType ?? pieceTypesFor(doc)[0].id,pieceTypesFor(doc).map(p=>[p.id,p.name]))) + bindingField('edge.key', edge.key) + dropdown('Trigger', 'edge.trigger', edge.trigger, TRIGGER_OPTIONS) + (action ? '' : field('Priority · higher first', 'edge.priority', edge.priority, 'number', '1') + field('Concurrent pieces', 'edge.concurrency', edge.concurrency, 'number', '1')) + `<p class="help-text">Transitions finish after the key is released. Use 0 seconds for instant action transitions. A cross-subsystem transfer reserves its destination slot and keeps source ownership until delivery.</p>`);
+        html += section('Scheduling', (action?'<p class="help-text">'+esc(pieceTypesFor(doc).find(p=>p.id===edge.pieceType)?.name ?? pieceTypesFor(doc)[0].name)+'</p>':dropdown('Game piece','edge.pieceType',edge.pieceType ?? pieceTypesFor(doc)[0].id,pieceTypesFor(doc).map(p=>[p.id,p.name]))) + (edge.trigger === 'automatic' ? '' : bindingField('edge.key', edge.key)) + dropdown('Trigger', 'edge.trigger', edge.trigger, TRIGGER_OPTIONS) + (action ? '' : field('Priority · higher first', 'edge.priority', edge.priority, 'number', '1') + field('Concurrent pieces', 'edge.concurrency', edge.concurrency, 'number', '1')) + `<p class="help-text">${edge.trigger === 'automatic' ? 'Runs whenever a compatible piece and space are available. No key is needed.' : 'Transitions finish after the key is released.'} Use 0 seconds for instant action transitions. A cross-subsystem transfer reserves its destination slot and keeps source ownership until delivery.</p>`);
         const metric = snapshot?.edgeMetrics[edge.id];
         if (metric)
             html += section('Last run', `<dl class="metric-list"><dt>Completed deliveries</dt><dd>${metric.deliveries}</dd><dt>Capacity blocked</dt><dd>${(metric.capacityTicks * DT).toFixed(2)} s</dd><dt>Waiting for input</dt><dd>${(metric.inputTicks * DT).toFixed(2)} s</dd><dt>Throughput</dt><dd>${(metric.deliveries / Math.max(DT, snapshot!.tick * DT)).toFixed(2)} /s</dd></dl>`);
@@ -472,6 +477,8 @@ function renderInspector() {
         }
         if(path.endsWith('.accepts'))value=String(value).split(',');
         if(path==='source.enabled')value=value==='true';
+        if (path === 'edge.trigger')
+            capturingBinding = undefined;
         if (path.endsWith('.key'))
             value = normalizeBinding(String(value)) ?? '';
         if (typeof value === 'number') {
@@ -911,7 +918,7 @@ window.addEventListener('keydown', e => {
     const key = normalizeBinding(e.key) ?? normalizeBinding(e.code);
     if (!key)
         return;
-    const bound = [...doc.edges,...doc.subsystems.flatMap(s=>s.stateTransitions ?? [])].some(s => normalizeBinding(s.key) === key);
+    const bound = [...doc.edges,...doc.subsystems.flatMap(s=>s.stateTransitions ?? [])].some(s => activeBinding(s) === key);
     if (mode !== 'edit' && (bound || ['w', 'a', 's', 'd', 'arrowleft', 'arrowright'].includes(key))) {
         e.preventDefault();
         e.stopPropagation();
