@@ -1,4 +1,6 @@
 import {Multiplayer} from './multiplayer';
+import {DriveGears} from './drive-gear';
+import {confirmAction} from './confirm';
 import {Countdown,matchClock,runTicks,type DriveMode} from './drive-mode';
 import {drives,gears,gearFor,type Gear} from '../contracts/drivetrain';
 import {ensureField} from '../contracts/field-validation';
@@ -20,8 +22,8 @@ import {robotPreview} from './robot-preview';
 import { Viewport } from './viewport';
 import { esc, GraphView } from './graph-view';
 import { stateGraph } from './graph-model';
-import { download, readDraft, readRobots, readRuns, saveDraft, saveRobot, saveRun, type SavedRun, readCloudRevisions, writeCloudRevision } from './storage';
-import { cloudEnabled, cloudLibrary, cloudRobot, saveShared, sharedRevision, signedInUser, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
+import { download, readDraft, readRobots, readRuns, saveDraft, saveRobot, saveRun, removeRobot, type SavedRun, readCloudRevisions, writeCloudRevision, removeCloudRevision } from './storage';
+import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, saveShared, sharedRevision, signedInUser, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
 import { metricsCSV } from './report';
 import { normalizeBinding, bindingLabel } from '../contracts/bindings';
 import { nextNodePosition } from './editor-model';
@@ -49,7 +51,8 @@ let capturingBinding: {
 } | undefined;
 let undo: RobotDocument[] = [], redo: RobotDocument[] = [], dirty = false, drawing = false, lastUI = 0;
 let driveMode:DriveMode='practice';
-let activeRunId = id(), runDocument: RobotDocument | undefined, runLimit = runTicks(driveMode), toastTimer: ReturnType<typeof setTimeout>, keys = new Set<string>(), virtual = new Set<string>();
+const driveGears=new DriveGears();
+let activeRunId = id(), runDocument: RobotDocument | undefined, runGear: Gear | undefined, runLimit = runTicks(driveMode), toastTimer: ReturnType<typeof setTimeout>, keys = new Set<string>(), virtual = new Set<string>();
 const matchFinished=()=>driveMode==='match'&&!isReplay&&!pendingPlay&&!!snapshot&&snapshot.tick>=runLimit;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const button = (action: string, text: string, cls = '', title = '') => `<button data-action="${action}" class="${cls}" ${title ? `title="${esc(title)}"` : ''}>${text}</button>`;
@@ -61,12 +64,12 @@ root.innerHTML = `
   </header>
   <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
     <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
     <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
-  </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
+  </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" popover="manual" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
-const toast = (message: string) => { const el = $('#toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); };
+const toast = (message: string) => { const el = $('#toast'); if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); /* Above any open dialog. */ } el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); };
 const showCount = (remaining: number) => {
     const el = $('#match-countdown');
     el.classList.toggle('hidden', !remaining);
@@ -209,13 +212,14 @@ new ActionBeam(root,()=>mode==='edit'&&activeView==='edit',(x,y,type)=>viewport?
 const worker = new SimulationClient(() => new Worker(new URL('../simulation/worker.ts', import.meta.url), { type: 'module' }), location.protocol === 'file:' || new URLSearchParams(location.search).get('simulation') === 'local');
 const send = (message: ToWorker) => worker.postMessage(message);
 const multiplayer = new Multiplayer($('#multiplayer'), {
-    document: () => doc, send, toast,
+    document: () => doc, drive: robot => driveGears.apply(robot), send, toast,
     begin(entrants, me) {
         close();
         releaseControls();
         snapshot = undefined;
         mode = 'paused';
         runDocument = entrants[me].document;
+        runGear = undefined;
         viewport?.setMatch(entrants, me, !multiplayer.session!.hosting);
         render();
     },
@@ -379,7 +383,7 @@ function stepTo(next: RobotDocument) {
     safeSaveDraft();
     render();
 }
-function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevision(next.id) && !robotMetadata.has(next.id)) || robotMetadata.get(next.id)?.createdBy===signedInUser()?.sub, view: WorkspaceView = editable ? 'edit' : 'drive') {
+function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevision(next.id) && !robotMetadata.has(next.id)) || robotMetadata.get(next.id)?.createdBy===signedInUser()?.sub, view: WorkspaceView = editable ? 'edit' : 'drive', keepLibrary = false) {
     robotEditable=editable;
     countdown.cancel();
     if (mode !== 'edit')
@@ -397,7 +401,7 @@ function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevisio
     dirty = false;
     isReplay = false;
     safeSaveDraft();
-    close();
+    if (!keepLibrary) close();
     render();
     setPropertiesVisible(true);
     setWorkspaceView(view);
@@ -422,11 +426,12 @@ function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
     activeRunId = id();
     snapshot = undefined;
     runDocument = clone(doc);
+    runGear = driveGears.for(doc);
     runLimit = endTick;
     drawing = false;
     viewport?.setDrawing(false);
     simulationDirty = false;
-    send({ type: 'init', document: clone(doc), replay, endTick });
+    send({ type: 'init', document: clone(driveGears.apply(doc)), replay, endTick });
     render();
     setWorkspaceView('drive');
 }
@@ -464,7 +469,12 @@ function renderShell() {
     document.querySelectorAll<HTMLButtonElement>('[data-action^="drive:"]').forEach(b=>{
         b.setAttribute('aria-pressed',String(!isReplay&&b.dataset.action==='drive:'+driveMode));
     });
-    const online=driveMode==='multiplayer',inMatch=multiplayer.inMatch;
+    const online=driveMode==='multiplayer',inMatch=multiplayer.inMatch,geared=online?multiplayer.picked:doc;
+    $('.gear-tools').classList.toggle('hidden',online&&!multiplayer.choosing);
+    $('.gear-tools').querySelectorAll<HTMLElement>('button').forEach((b,i)=>{
+        b.setAttribute('aria-pressed',String(gears[i]===driveGears.for(geared)));
+        b.title=`${gears[i]} · ${drives[gears[i]].fps} ft/s${gears[i]===gearFor(geared.basics.reduction)?' · The robot’s own gear ratio':''}`;
+    });
     $('#workspace').dataset.drive=driveMode;
     $('#mp-tools').classList.toggle('hidden',activeView!=='drive'||!multiplayer.playing);
     $('#mp-tools').innerHTML=multiplayer.session?.hosting?button('mp:end','End match','text-button'):button('mp:leave','Leave match','text-button');
@@ -696,7 +706,7 @@ const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot libr
 const libraryToolbar=()=>`<div class="library-toolbar"><label class="field"><span>Season</span><select id="new-season" aria-label="Season">${seasons.map(s=>`<option value="${s.id}" ${s.id===librarySeason?'selected':''}>${esc(s.title)}</option>`).join('')}</select></label></div>`;
 const updatedLabel=(date:string)=>esc(new Date(date).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}));
 function libraryCard(r:{id:string;name:string;updated:string},creator:string,editable:boolean,preview:string) {
-    return `<article class="robot-card"><div class="card-preview" data-preview="${esc(r.id)}">${preview}</div><h3>${esc(r.name)}</h3><p class="card-creator">By ${esc(creator)}</p><p class="card-updated">Updated ${updatedLabel(r.updated)}</p><div class="card-footer">${editable?button('edit:'+r.id,'Edit','secondary'):''}${button('open:'+r.id,'Drive','primary')}${button('copy:'+r.id,'Duplicate','text-button')}</div></article>`;
+    return `<article class="robot-card"><div class="card-preview" data-preview="${esc(r.id)}">${preview}</div><h3>${esc(r.name)}</h3><p class="card-creator">By ${esc(creator)}</p><p class="card-updated">Updated ${updatedLabel(r.updated)}</p><div class="card-footer">${editable?button('edit:'+r.id,'Edit','secondary'):''}${button('open:'+r.id,'Drive','primary')}${button('copy:'+r.id,'Duplicate','text-button')}${editable?button('delete-robot:'+r.id,'Delete','text-button card-delete',`Delete ${r.name}`):''}</div></article>`;
 }
 function showLocalLibrary() {
     const robots=readRobots().filter(r=>r.document.seasonId===librarySeason);
@@ -715,17 +725,40 @@ async function showLibrary(more = false) {
         cloudRows = more ? [...cloudRows, ...page.items] : page.items;
         libraryCursor = page.cursor;
         cloudRows.forEach(r=>robotMetadata.set(r.id,r));
-        modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length ? '<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>' : ''}</div>`);
-        await Promise.allSettled(cloudRows.map(async r=>{
-            if(previewCache.get(r.id)?.revision===r.revision)return;
-            let preview:string;
-            try{const robot=await cloudRobot(r.id);preview=robotPreview(robot);previewCache.set(r.id,{revision:robot.revision,preview});}
-            catch{preview='<span>Preview unavailable</span>';}
-            if(request!==libraryRequest)return;
-            const target=Array.from(document.querySelectorAll<HTMLElement>('[data-preview]')).find(el=>el.dataset.preview===r.id);
-            if(target)target.innerHTML=preview;
-        }));
+        await renderSharedLibrary();
     } catch (e) {if(request===libraryRequest)modal(libraryHeader() + `<div class="modal-body"><p>${esc(e instanceof Error ? e.message : 'Unable to load robots.')}</p>${button('library', 'Retry', 'secondary')}</div>`);}
+}
+async function renderSharedLibrary() {
+    const request=libraryRequest;
+    modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length && !libraryCursor ? '<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>' : ''}</div>`);
+    await Promise.allSettled(cloudRows.map(async r=>{
+        if(previewCache.get(r.id)?.revision===r.revision)return;
+        let preview:string;
+        try{const robot=await cloudRobot(r.id);preview=robotPreview(robot);previewCache.set(r.id,{revision:robot.revision,preview});}
+        catch{preview='<span>Preview unavailable</span>';}
+        if(request!==libraryRequest)return;
+        const target=Array.from(document.querySelectorAll<HTMLElement>('[data-preview]')).find(el=>el.dataset.preview===r.id);
+        if(target)target.innerHTML=preview;
+    }));
+}
+/** Owners only: the server checks too. */
+async function deleteRobot(target: HTMLButtonElement, robotId: string) {
+    const shared=cloudEnabled(),name=(shared?cloudRows.find(r=>r.id===robotId):readRobots().find(r=>r.document.id===robotId)?.document)?.name;
+    if(name===undefined)return;
+    if(!await confirmAction(`Delete “${name}”?`,shared?'This deletes the robot and its saved versions for the whole team. You can’t undo it.':'This deletes the robot from this browser. You can’t undo it.','Delete robot'))return;
+    target.disabled=true;target.textContent='Deleting…';
+    try {
+        if(shared)await deleteShared(robotId);else removeRobot(robotId);
+    } catch(e) {
+        target.disabled=false;target.textContent='Delete';
+        toast(e instanceof ApiError&&e.status<500?e.message:'The robot could not be deleted. Check your connection and try again.');return;
+    }
+    if(shared)try {removeCloudRevision(robotId);} catch {/* The robot is gone either way. */}
+    previewCache.delete(robotId);cloudRows=cloudRows.filter(r=>r.id!==robotId);
+    const inLibrary=$<HTMLDialogElement>('#modal').open&&$('#modal').classList.contains('library-dialog');
+    if(doc.id===robotId)load(createSeasonRobot(doc.seasonId),true,'edit',inLibrary);
+    if(!inLibrary)return;
+    if(shared)await renderSharedLibrary();else showLocalLibrary();
 }
 function rememberRevision(document: RobotDocument) {
     trackRevision(document.id, document.revision);
@@ -735,9 +768,9 @@ const average = (values: number[]) => values.length ? values.reduce((a, b) => a 
 function currentRun(): SavedRun | undefined {
     if (!snapshot || snapshot.tick === 0 || !runDocument)
         return;
-    return { id: activeRunId, name: runDocument.name, created: new Date().toISOString(), document: clone(runDocument), snapshot: clone(snapshot), replay: isReplay, engine: ENGINE_VERSION, season: seasonFor(runDocument.seasonId).version };
+    return { id: activeRunId, name: runDocument.name, created: new Date().toISOString(), document: clone(runDocument), gear: runGear, snapshot: clone(snapshot), replay: isReplay, engine: ENGINE_VERSION, season: seasonFor(runDocument.seasonId).version };
 }
-function resultCard(run: SavedRun) { const s = run.snapshot, seconds = s.tick * DT; return `<div class="result-card"><div class="eyebrow">${run.replay ? 'RECORDED INPUT RE-SIMULATION' : 'MANUAL · DRIVER-DEPENDENT'}</div><h3>${esc(run.name)}</h3><p class="help-text">Robot rev ${run.document.revision} · ${seconds.toFixed(2)} s</p><div class="result-metrics"><div><span>Score</span><strong>${s.score}</strong></div><div><span>Pickups</span><strong>${s.pickups}</strong></div><div><span>Releases</span><strong>${s.releases}</strong></div><div><span>Scored / released</span><strong>${s.scored} / ${s.releases}</strong></div><div><span>Mean intake-to-release</span><strong>${s.cycles.length ? average(s.cycles).toFixed(2) + ' s' : '—'}</strong></div><div><span>Release throughput</span><strong>${(s.releases / Math.max(seconds, DT)).toFixed(2)} /s</strong></div></div><p class="help-text">${s.scored} pieces stored in scoring elements. Each accepted piece scores once on contact.</p><p class="result-version">Engine ${esc(run.engine)} · Rapier 0.21.0 · Practice ${esc(run.season)} · Experimental fixture</p></div>`; }
+function resultCard(run: SavedRun) { const s = run.snapshot, seconds = s.tick * DT; return `<div class="result-card"><div class="eyebrow">${run.replay ? 'RECORDED INPUT RE-SIMULATION' : 'MANUAL · DRIVER-DEPENDENT'}</div><h3>${esc(run.name)}</h3><p class="help-text">Robot rev ${run.document.revision} · ${drives[run.gear ?? gearFor(run.document.basics.reduction)].reduction}:1 · ${seconds.toFixed(2)} s</p><div class="result-metrics"><div><span>Score</span><strong>${s.score}</strong></div><div><span>Pickups</span><strong>${s.pickups}</strong></div><div><span>Releases</span><strong>${s.releases}</strong></div><div><span>Scored / released</span><strong>${s.scored} / ${s.releases}</strong></div><div><span>Mean intake-to-release</span><strong>${s.cycles.length ? average(s.cycles).toFixed(2) + ' s' : '—'}</strong></div><div><span>Release throughput</span><strong>${(s.releases / Math.max(seconds, DT)).toFixed(2)} /s</strong></div></div><p class="help-text">${s.scored} pieces stored in scoring elements. Each accepted piece scores once on contact.</p><p class="result-version">Engine ${esc(run.engine)} · Rapier 0.21.0 · Practice ${esc(run.season)} · Experimental fixture</p></div>`; }
 function showResults() {
     const current = currentRun(), saved = readRuns();
     const runs = current ? [current, ...saved.filter(r => r.id !== current.id)] : saved;
@@ -754,7 +787,7 @@ function showResults() {
     $('#compare-a').addEventListener('change', update);
     $('#compare-b').addEventListener('change', update);
     update();
-    $('[data-action="replay"]').addEventListener('click', () => { const run = runs[Number($<HTMLSelectElement>('#compare-a').value)]; load(run.document); start(run.snapshot.recording, run.snapshot.tick); });
+    $('[data-action="replay"]').addEventListener('click', () => { const run = runs[Number($<HTMLSelectElement>('#compare-a').value)]; load(run.document); driveGears.set(run.document, run.gear ?? gearFor(run.document.basics.reduction)); start(run.snapshot.recording, run.snapshot.tick); });
     $('[data-action="csv"]').addEventListener('click', () => exportCSV(runs[Number($<HTMLSelectElement>('#compare-a').value)]));
     $('[data-action="run-json"]').addEventListener('click', () => download('polysim-run.json', JSON.stringify(runs[Number($<HTMLSelectElement>('#compare-a').value)], null, 2)));
 }
@@ -851,6 +884,14 @@ document.addEventListener('click', async e => {
         if(next!==driveMode||isReplay){leaveMultiplayer();driveMode=next;start();}
         return;
     }
+    if(action.startsWith('gear:')){
+        const online=driveMode==='multiplayer',robot=online?multiplayer.picked:doc,gear=action.slice(5) as Gear,own=gearFor(robot.basics.reduction);
+        if(activeView!=='drive'||driveGears.for(robot)===gear)return;
+        driveGears.set(robot,gear);
+        if(gear!==own)toast(`Driving at ${drives[gear].reduction}:1. The robot itself stays at ${drives[own].reduction}:1.`);
+        if(online){multiplayer.useRobot();renderShell();}else start();
+        return;
+    }
     if(action==='restart-drive'){if(activeView==='drive'){keys.clear();virtual.clear();start();}return;}
     if(action.startsWith('graph-mode:')){graphMode=action.slice(11) as 'travel'|'states';stateEdgeSelection='';if(!stateOwner)stateOwner=doc.subsystems[0]?.id??'';render();graph.fit();return;}
     if(action.startsWith('toggle-state:')){const sid=action.slice(13),sub=doc.subsystems.find(s=>s.states!.some(t=>t.id===sid))!;openStates[sub.id]=openStates[sub.id]===sid?undefined:sid;selected=sub.id;stateOwner=sub.id;stateEdgeSelection='';render();return;}
@@ -889,6 +930,7 @@ document.addEventListener('click', async e => {
             } catch (error) {
                 dirty = true;
                 if (error instanceof ApiError && error.status === 409) modal(modalHead('Save conflict', 'Robot changed') + `<div class="modal-body"><p>${esc(error.message)}</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}${button('library','Open shared library','secondary')}</div>`);
+                else if (error instanceof ApiError && error.status === 404) modal(modalHead('Unable to save', 'Robot was deleted') + `<div class="modal-body"><p>This robot was deleted from the Library. Save a copy to keep your version.</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}</div>`);
                 else toast(error instanceof Error ? error.message : 'Save failed. Your local draft is preserved.');
             } finally {saving = false; renderShell();}
             return;
@@ -998,6 +1040,7 @@ document.addEventListener('click', async e => {
         } catch (error) {toast(error instanceof Error ? error.message : 'Unable to open robot.');}
         return;
     }
+    if (action.startsWith('delete-robot:')) { await deleteRobot(target, action.slice(13)); return; }
     if (action === 'export') {
         download('polysim-robot.json', JSON.stringify(doc, null, 2));
         return;

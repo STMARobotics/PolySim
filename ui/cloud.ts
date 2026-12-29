@@ -25,17 +25,27 @@ export const signedInUser=()=>identity?.user;
 export function configureCloud(session: Identity) {identity=session;supportsCapacities=false;supportsStateTargeting=false;supportsPiecePhysics=false;supportsSeasonField=false;supportsTypedPieces=false;supportsStates=false;supportsNotPressed=false;supportsAutomatic=false;supportsAnyState=false;supportsTargeting=false;supportsGraphRoutes=false;supportsGraphLabels=false;supportsGamepad=false;}
 export async function api<T>(path: string, options: RequestInit={}):Promise<T> {
     if(!identity)throw Error('Sign in required');
-    const result=await fetch('/api'+path,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'content-type':'application/json','x-csrf-token':identity.csrfToken}:{}),...options.headers}});
+    const result=await fetch('/api'+path,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'content-type':'application/json'}:{}),...((options.method??'GET')!=='GET'?{'x-csrf-token':identity.csrfToken}:{}),...options.headers}});
     if(result.status===401) {window.dispatchEvent(new Event('polysim:session-expired'));throw new ApiError(401,'UNAUTHENTICATED','Your session expired. Sign in again.');}
     if(!result.ok) {const data=await result.json().catch(()=>({}));throw new ApiError(result.status,data.error?.code ?? 'UNAVAILABLE',data.error?.message ?? 'Service unavailable. Your local draft is preserved.');}
     return result.status===204?undefined as T:result.json();
 }
-export const cloudLibrary=(cursor?:string,seasonId='practice-balls')=>api<{items:RobotSummary[];cursor?:string}>('/robots?limit=20&seasonId='+encodeURIComponent(seasonId)+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+// The shared list can still include a robot for a moment after it is deleted.
+const deleted=new Set<string>();
+export async function cloudLibrary(cursor?:string,seasonId='practice-balls') {
+    const page=await api<{items:RobotSummary[];cursor?:string}>('/robots?limit=20&seasonId='+encodeURIComponent(seasonId)+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+    return {...page,items:page.items.filter(r=>!deleted.has(r.id))};
+}
 export const robotMetadata = new Map<string, RobotSummary>();
 export async function cloudRobot(id:string) {const row=await api<{document:RobotDocument;metadata:RobotSummary}>('/robots/'+encodeURIComponent(id));robotMetadata.set(id,row.metadata);return parseDocument(row.document);}
 const savedRevisions=new Map<string,number>();
 export function trackRevision(id:string, revision:number) {savedRevisions.set(id,revision);}
 export const sharedRevision=(id:string)=>savedRevisions.get(id);
+export async function deleteShared(id:string) {
+    try {await api('/robots/'+encodeURIComponent(id),{method:'DELETE'});}
+    catch(e) {if(!(e instanceof ApiError&&e.status===404))throw e;/* Already gone. */}
+    deleted.add(id);savedRevisions.delete(id);robotMetadata.delete(id);
+}
 export async function saveShared(document:RobotDocument) {
     const edges=[...document.edges,...document.subsystems.flatMap(s=>s.stateTransitions??[])];
     const needsGraphLabels=edges.some(e=>e.labelPosition!==undefined);
@@ -85,6 +95,6 @@ export async function saveShared(document:RobotDocument) {
     const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
     const key=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
     const row=await api<{document:RobotDocument}>(expectedRevision?`/robots/${document.id}/revisions`:'/robots',{method:'POST',headers:{'idempotency-key':key},body});
-    const saved=parseDocument(row.document);savedRevisions.set(saved.id,saved.revision);return saved;
+    const saved=parseDocument(row.document);savedRevisions.set(saved.id,saved.revision);deleted.delete(saved.id);return saved;
 }
 export async function signOut() {await api('/auth/logout',{method:'POST',body:'{}'});window.dispatchEvent(new Event('polysim:session-expired'));}

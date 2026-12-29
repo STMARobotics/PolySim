@@ -99,11 +99,15 @@ The prepared offline ZIP contains built assets, the small dependency-free Node s
 
 New chassis dimensions are 30 × 30 × 5 inches, and a new robot weighs 115 lb. The drivetrain uses 4-inch wheels and a Kraken X60 with FOC at 5,800 rpm. R1 (7.03:1), R2 (6.03:1) and R3 (5.27:1) use 14.4, 16.8 and 19.2 ft/s respectively. R1 is the default. Linear acceleration is estimated as 3 m/s² times the selected reduction divided by 7.03. Maximum turn speed uses the wheel speed and the distance from chassis center to corner. Opening a legacy design maps its reduction to the nearest preset.
 
+**Gear ratio** in Drive's toolbar tries another ratio without changing the robot. It restarts the run and lasts until you reload the page or change the robot's own ratio in Edit. In Multiplayer, pick it before the match starts.
+
 The transform table shows position and dimensions in inches and rotation in degrees. X, Y and Z rotations correspond to roll, pitch and yaw. Within a state, a face may have one intake and one outtake. Shared faces have diagonal blue and red stripes.
 
 ## Library and tutorial
 
 PolySim opens on the **Library**. Close it to go back to your last robot.
+
+Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for the whole team. There is no undo and no backup, so use **Export** if you want to keep a copy. Copies that teammates made are not affected.
 
 **Tutorial**, next to **New robot**, walks a new user through building a coral robot in the real app: an intake, an end effector that scores on L2, the travel path and states graphs, saving and a test drive. The instructions appear in a panel that moves next to whatever each step is about. When a step asks for something, checkboxes show what is left to do, and the button works once they are all checked. The robot is the user's own to keep.
 

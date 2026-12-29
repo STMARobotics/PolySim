@@ -329,7 +329,7 @@ Commit a revision and update the current-revision pointer atomically with a cond
 
 Keep robot documents within an explicit serialized size budget, initially proposed at 250 KiB including a reserve for database attribute overhead. Enforce limits on nodes, edges, and strings. If realistic models exceed that budget, move immutable definition bodies to private S3 before raising limits. Keep large input streams, trajectories, and replay snapshots in private S3; database records reference object keys and hashes. Use short-lived authorized upload/download URLs and a finalize step that checks size, type, ownership, and existence.
 
-Retain production data on stack deletion and retain revisions. Archive robots instead of destructive deletion. DynamoDB PITR and AWS Backup are currently disabled to minimize cost; do not enable paid backup features unless the user confirms the recovery requirement and cost.
+Retain production data on stack deletion and retain revisions. Creators can permanently delete their own robots after confirming; administrators archive instead. DynamoDB PITR and AWS Backup are currently disabled to minimize cost; do not enable paid backup features unless the user confirms the recovery requirement and cost.
 
 ### API surface
 
@@ -345,6 +345,7 @@ Retain production data on stack deletion and retain revisions. Archive robots in
 | `POST /api/robots/{id}/revisions` | Save with expected revision and request idempotency key |
 | `GET /api/robots/{id}/revisions/{revision}` | Load immutable version |
 | `POST /api/robots/{id}/duplicate` | Create independent copy; validate season mapping |
+| `DELETE /api/robots/{id}` | Creator deletes the robot and its revisions |
 | `PATCH /api/robots/{id}/archive` | Administrator archive/restore |
 | `GET/POST /api/scenarios` | List/create shared scenario snapshots |
 | `POST /api/runs` | Save run summary and artifact manifest |

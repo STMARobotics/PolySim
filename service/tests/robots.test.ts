@@ -5,6 +5,7 @@ import {sampleRobot} from '../../seasons/practice';
 import {ensureStates,addState} from '../../contracts/states';
 import {TARGETING_MODES} from '../../contracts/targeting';
 import {fixture,request} from './support';
+import {Conflict} from '../store';
 const key=()=>({'idempotency-key':randomUUID()});
 
 test('custom graph routes and gamepad bindings survive API save and reload in both graphs',async()=>{
@@ -122,4 +123,50 @@ test('archive and restore require configured admin subjects, preserve history an
 test('unexpected storage failures return a redacted 503 and never downgrade authorization',async()=>{
     const f=fixture(),session=await f.login();f.store.get=async()=>{throw Error('SECRET_DATABASE_DETAILS');};
     const result=await f.app.handle(request('/api/robots','GET',undefined,session));assert.equal(result.statusCode,503);assert.ok(!result.body.includes('SECRET_DATABASE_DETAILS'));assert.match(result.headers['cache-control'],/no-store/);
+});
+
+test('only the creator can delete a robot, and deleting removes every version for everyone',async()=>{
+    const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),admin=await f.login('admin-sub'),document=sampleRobot(),kept=sampleRobot(),path='/api/robots/'+document.id;
+    const send=(p:string,method:string,body:unknown,session:Record<string,string>)=>f.app.handle(request(p,method,body,{...session,...key()}));
+    for(const d of [document,kept])assert.equal((await send('/api/robots','POST',{document:d},owner)).statusCode,201);
+    for(let revision=1;revision<30;revision++)assert.equal((await send(path+'/revisions','POST',{document:{...document,name:'Version '+(revision+1)},expectedRevision:revision},owner)).statusCode,200);
+    for(const session of [other,admin])assert.equal((await send(path,'DELETE',undefined,session)).statusCode,403);
+    assert.equal((await f.app.handle(request(path,'DELETE',undefined,{cookie:owner.cookie}))).statusCode,403,'the anti-forgery token is required');
+    assert.equal((await f.app.handle(request(path,'DELETE'))).statusCode,401);
+    assert.equal(JSON.parse((await f.app.handle(request(path,'GET',undefined,other))).body).document.name,'Version 30');
+    const gone=await send(path,'DELETE',undefined,owner);assert.equal(gone.statusCode,204);assert.equal(gone.body,'');
+    for(const p of [path,path+'/revisions',path+'/revisions/1'])assert.equal((await f.app.handle(request(p,'GET',undefined,owner))).statusCode,404);
+    assert.equal([...f.store.rows.values()].filter(r=>r.pk.endsWith('#ROBOT#'+document.id)).length,0);
+    assert.deepEqual(JSON.parse((await f.app.handle(request('/api/robots','GET',undefined,other))).body).items.map((r:{id:string})=>r.id),[kept.id]);
+    assert.equal((await send(path,'DELETE',undefined,owner)).statusCode,404);
+    assert.equal((await send(path+'/revisions','POST',{document,expectedRevision:30},owner)).statusCode,404);
+});
+test('an interrupted delete leaves a robot that opens and can be deleted again; a competing save wins',async()=>{
+    const f=fixture(),session=await f.login(),document=sampleRobot(),path='/api/robots/'+document.id;
+    const save=(p:string,body:object)=>f.app.handle(request(p,'POST',body,{...session,...key()})),remove=()=>f.app.handle(request(path,'DELETE',undefined,session));
+    await save('/api/robots',{document});await save(path+'/revisions',{document:{...document,name:'Newest'},expectedRevision:1});
+    const commit=f.store.transaction.bind(f.store);
+    for(const [error,status] of [[Error('timeout'),503],[new Conflict(),409]] as const) {
+        f.store.transaction=async()=>{throw error;};assert.equal((await remove()).statusCode,status);
+        const open=await f.app.handle(request(path,'GET',undefined,session));assert.equal(open.statusCode,200);assert.equal(JSON.parse(open.body).document.name,'Newest');
+    }
+    f.store.transaction=commit;
+    assert.equal((await save(path+'/revisions',{document,expectedRevision:2})).statusCode,200);
+    assert.equal((await remove()).statusCode,204);assert.equal((await f.app.handle(request(path,'GET',undefined,session))).statusCode,404);
+});
+test('a deleted robot can be saved again from an exported file, even with the same request key',async()=>{
+    const f=fixture(),session=await f.login(),document=sampleRobot(),create=request('/api/robots','POST',{document},{...session,...key()});
+    assert.equal((await f.app.handle(create)).statusCode,201);
+    assert.equal((await f.app.handle(request('/api/robots/'+document.id,'DELETE',undefined,session))).statusCode,204);
+    const again=await f.app.handle(create);assert.equal(again.statusCode,201);assert.equal(JSON.parse(again.body).revision,1);
+    assert.equal((await f.app.handle(request('/api/robots/'+document.id,'GET',undefined,session))).statusCode,200);
+});
+test('an archived robot cannot be deleted, and Load more still works after the last robot on a page is deleted',async()=>{
+    const f=fixture(),member=await f.login(),admin=await f.login('admin-sub'),docs=[sampleRobot(),sampleRobot(),sampleRobot()];
+    for(const document of docs){await f.app.handle(request('/api/robots','POST',{document},{...member,...key()}));await new Promise(done=>setTimeout(done,2));}
+    const list=async(q:string)=>JSON.parse((await f.app.handle(request('/api/robots?limit=2'+q,'GET',undefined,member))).body),first=await list('');
+    await f.app.handle(request('/api/robots/'+first.items[1].id,'DELETE',undefined,member));
+    assert.deepEqual((await list('&cursor='+first.cursor)).items.map((r:{id:string})=>r.id),[docs[0].id]);
+    await f.app.handle(request(`/api/robots/${docs[0].id}/archive`,'PATCH',{archived:true,expectedRevision:1},admin));
+    assert.equal((await f.app.handle(request('/api/robots/'+docs[0].id,'DELETE',undefined,member))).statusCode,409);
 });

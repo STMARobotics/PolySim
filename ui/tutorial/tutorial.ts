@@ -180,7 +180,7 @@ export class Tutorial {
     private tick(now=performance.now()) {
         const step=steps[this.index],{host}=this;
         this.home();
-        if(this.robot&&host.document.id!==this.robot){this.close();host.toast('The tutorial ended because you opened another robot.');return;}
+        if(this.robot&&host.document.id!==this.robot){this.close();host.toast('The tutorial ended because its robot is no longer open.');return;}
         const parts=partsOf(host.document);
         // Undo can take away something the steps after it need.
         const lost=steps.findIndex((s,i)=>i<this.index&&s.makes&&!s.makes(parts));

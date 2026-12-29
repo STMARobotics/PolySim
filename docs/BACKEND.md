@@ -4,7 +4,7 @@
 
 The backend, authenticated frontend integration and CDK source are implemented. Local tests, browser QA and credential-free synthesis do not establish that a production deployment works. This workspace has no AWS credentials. AWS deployment, the actual shared Google OAuth client redirect registration, a real allowed/disallowed-account login test, DynamoDB integration and restore verification remain live release gates. Do not call the service production-verified until those checks pass.
 
-The current scope is authentication, developer-published season manifests and team-wide robot CRUD through immutable revisions. All approved domain members can read and edit shared robots. Archive/restore is restricted to explicitly configured Google subject IDs. Scenario persistence, cloud run summaries and large replay artifacts are not implemented; existing run reports remain local. Physics continues in the browser and is never run in Lambda.
+The current scope is authentication, developer-published season manifests and team-wide robot CRUD through immutable revisions. All approved domain members can read, drive and duplicate shared robots. Only a robot's creator can revise or delete it. Archive/restore is restricted to explicitly configured Google subject IDs. Scenario persistence, cloud run summaries and large replay artifacts are not implemented; existing run reports remain local. Physics continues in the browser and is never run in Lambda.
 
 ## Verified FMEA alignment
 
@@ -65,6 +65,7 @@ List APIs are paginated, at most 50 items per request. Cursors are scoped to the
 | POST | `/api/robots/{id}/revisions` | Save `{document, expectedRevision}` with `Idempotency-Key` |
 | GET | `/api/robots/{id}/revisions` | Paginated revision metadata |
 | GET | `/api/robots/{id}/revisions/{revision}` | Immutable document |
+| DELETE | `/api/robots/{id}` | Creator-only permanent deletion of the robot and every revision; 204 |
 | PATCH | `/api/robots/{id}/archive` | Admin-only `{archived, expectedRevision}` |
 
 Errors use `{error:{code,message,details?},requestId}`. Payload/schema errors, forbidden actions, missing login, missing records and stale saves have distinct statuses. Unexpected failures return a redacted 503; logs contain request ID and exception type, not request bodies, OAuth codes, Google tokens, cookies or secret values.

@@ -27,6 +27,8 @@ test('Lambda permissions contain no scans and give only the auth role access to 
     const policies=b.findResources('AWS::IAM::Policy');
     const grants=Object.entries(policies).flatMap(([id,r])=>r.Properties.PolicyDocument.Statement.map((statement:any)=>({id,statement})));
     assert.ok(!grants.some(({statement})=>JSON.stringify(statement.Action).includes('dynamodb:Scan')));
+    const deletes=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('dynamodb:DeleteItem'));
+    assert.deepEqual(deletes.map(({id,statement})=>[id.match(/^[a-z]+Function/)![0],/RobotData/.test(JSON.stringify(statement.Resource)),/Sessions/.test(JSON.stringify(statement.Resource))]).sort(),[['authFunction',false,true],['robotsFunction',true,false]],'sign-in deletes only sessions and robots only robot data');
     const secret=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('ssm:GetParameter'));
     assert.equal(secret.length,1);assert.match(secret[0].id,/authFunction/);assert.ok(JSON.stringify(secret[0].statement.Resource).includes('parameter'+production.googleSecretParameter));
     const decrypt=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('kms:Decrypt'));
@@ -47,7 +49,7 @@ test('focused API routes cover auth, versioned robot storage and read-only seaso
     for(const route of ['GET /api/matches','POST /api/matches','POST /api/matches/{matchId}','POST /api/matches/{matchId}/join','GET /api/matches/{matchId}/join/{peerId}'])assert.ok(routes.includes(route),route);
     assert.equal(Object.keys(b.findResources('AWS::Lambda::Function')).filter(id=>/^(auth|robots|seasons)Function/.test(id)).length,3,'matches add no function of their own');
     assert.equal(Object.values(b.findResources('AWS::ApiGatewayV2::Api')).filter(r=>r.Properties.ProtocolType==='WEBSOCKET').length,0);
-    assert.ok(!routes.some((r:string)=>r.startsWith('DELETE ')));assert.ok(!routes.some((r:string)=>r.startsWith('POST /api/seasons')));
+    assert.deepEqual(routes.filter((r:string)=>r.startsWith('DELETE ')),['DELETE /api/robots/{robotId}']);assert.ok(!routes.some((r:string)=>r.startsWith('POST /api/seasons')));
     b.hasResourceProperties('AWS::ApiGatewayV2::Stage',{AccessLogSettings:Match.objectLike({Format:Match.stringLikeRegexp('requestId')})});
     assert.equal(Object.keys(b.findResources('AWS::CloudWatch::Alarm')).length,0);
     assert.equal(Object.keys(b.findResources('AWS::SNS::Topic')).length,0);

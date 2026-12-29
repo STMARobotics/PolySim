@@ -1,4 +1,5 @@
 import { parseDocument, type RobotDocument } from '../contracts/model';
+import type { Gear } from '../contracts/drivetrain';
 import type { Snapshot } from '../simulation/protocol';
 export interface SavedRobot {
     document: RobotDocument;
@@ -11,6 +12,8 @@ export interface SavedRun {
     document: RobotDocument;
     snapshot: Snapshot;
     replay: boolean;
+    /** The gear it was driven with. Older runs used the robot's own. */
+    gear?: Gear;
     engine: string;
     season: string;
 }
@@ -28,6 +31,7 @@ export function scopeStorage(subject?: string) {
 export function clearScopedStorage() {try {for(const key of [ROBOTS,DRAFT,RUNS,BASE+'.cloud-revisions.v2'])localStorage.removeItem(key);localStorage.removeItem('polysim.active-user');}catch {/* No recovery data can be read while storage is blocked. */}}
 export function readCloudRevisions():Record<string,number> {try {return JSON.parse(localStorage.getItem(BASE+'.cloud-revisions.v2') ?? '{}');}catch{return {};}}
 export function writeCloudRevision(id:string,revision:number) {localStorage.setItem(BASE+'.cloud-revisions.v2',JSON.stringify({...readCloudRevisions(),[id]:revision}));}
+export function removeCloudRevision(id:string) {const {[id]:_,...rest}=readCloudRevisions();localStorage.setItem(BASE+'.cloud-revisions.v2',JSON.stringify(rest));}
 export function readRobots(): SavedRobot[] {
     try {
         return JSON.parse(localStorage.getItem(ROBOTS) ?? '[]').map((r: SavedRobot) => ({ ...r, document: parseDocument(r.document) }));
@@ -46,6 +50,7 @@ export function saveRobot(document: RobotDocument) {
         robots[i] = r;
     localStorage.setItem(ROBOTS, JSON.stringify(robots));
 }
+export function removeRobot(id: string) { localStorage.setItem(ROBOTS, JSON.stringify(JSON.parse(localStorage.getItem(ROBOTS) ?? '[]').filter((r: SavedRobot) => r.document.id !== id))); }
 export function saveDraft(document: RobotDocument) { localStorage.setItem(DRAFT, JSON.stringify(document)); }
 export function readDraft(): RobotDocument | undefined {
     try {

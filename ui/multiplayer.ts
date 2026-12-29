@@ -7,6 +7,8 @@ import {HostListing,joinMatch,listMatches,type OpenMatch} from './peer';
 import {esc} from './graph-view';
 export interface MultiplayerHooks {
     document():RobotDocument;
+    /** The robot as it will drive, with the gear picked in Drive. */
+    drive(robot:RobotDocument):RobotDocument;
     send(message:ToWorker):void;
     toast(message:string):void;
     begin(entrants:Entrant[],me:number):void;
@@ -80,15 +82,19 @@ export class Multiplayer {
         this.renderRobots();
     }
     private currentWorks(){try{matchRobot(this.hooks.document());return true;}catch{return false;}}
-    private robot(){return this.choice===CURRENT?this.hooks.document():this.chosen!;}
-    private useRobot(){try{this.session?.setRobot(this.robot());return true;}catch(e){this.hooks.toast(e instanceof Error?e.message:'That robot cannot be used.');return false;}}
+    /** The picked robot as it is saved. */
+    get picked(){return this.choice===CURRENT?this.hooks.document():this.chosen!;}
+    /** Whether the player can still change robot or gear. */
+    get choosing(){return cloudEnabled()&&!this.busy&&(!this.session||this.session.phase==='lobby');}
+    private robot(){return this.hooks.drive(this.picked);}
+    useRobot(){try{this.session?.setRobot(this.robot());return true;}catch(e){this.hooks.toast(e instanceof Error?e.message:'That robot cannot be used.');return false;}}
     private async choose(id:string) {
         const before=[this.choice,this.chosen] as const;
         try {
             if(id!==CURRENT)this.chosen=await cloudRobot(id);
             this.choice=id;matchRobot(this.robot());this.useRobot();
         } catch(e){[this.choice,this.chosen]=before;this.hooks.toast(e instanceof Error?e.message:'That robot could not be loaded.');}
-        this.renderRobots();
+        this.renderRobots();this.hooks.changed();
     }
     private sessionHooks(own:()=>boolean):SessionHooks {
         return {
@@ -167,7 +173,7 @@ export class Multiplayer {
     render() {
         const session=this.session,phase=session?.phase;
         this.panel.classList.toggle('hidden',!this.visible||this.playing);
-        this.robotSelect.classList.toggle('hidden',!cloudEnabled()||!!this.busy||(!!session&&phase!=='lobby'));
+        this.robotSelect.classList.toggle('hidden',!this.choosing);
         if(!this.visible)return;
         if(!this.robotSelect.querySelector('option'))this.renderRobots();
         const html=!cloudEnabled()?'<h2>Multiplayer</h2><p>Multiplayer runs on the PolySim site, where your team signs in. This local copy works on its own.</p>'

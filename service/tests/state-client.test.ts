@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {configureCloud,saveShared} from '../../ui/cloud';
+import {ApiError,cloudLibrary,configureCloud,deleteShared,saveShared,sharedRevision} from '../../ui/cloud';
 import {ensureStates} from '../../contracts/states';
 import {addState} from '../../contracts/states';
 import {sampleRobot} from '../../seasons/practice';
@@ -101,4 +101,25 @@ test('Any State saves refuse a server without support and succeed when it is adv
     });
     configureCloud(session);await assert.rejects(()=>saveShared(doc),/server needs the Any State update/);assert.equal(writes,0);
     capabilities.push('any-state-transitions');assert.equal((await saveShared(doc)).subsystems[0].stateTransitions![0].source,'any-state');assert.equal(writes,1);
+});
+
+test('deleting sends the anti-forgery token, hides the robot from a list that still has it, and lets it be saved as new',async context=>{
+    configureCloud({user:{sub:'test',email:'test@stmarobotics.org',name:'Test',role:'member'},csrfToken:'secret',expiresAt:'2099-01-01'});
+    const doc={...ensureStates(sampleRobot()),revision:1},calls:{path:string;method:string;headers:Record<string,string>}[]=[];let status=403;
+    context.mock.method(globalThis,'fetch',async(path:string,options?:RequestInit)=>{
+        calls.push({path,method:options!.method ?? 'GET',headers:options!.headers as Record<string,string>});
+        if(options!.method==='DELETE')return new Response(status===204?null:JSON.stringify({error:{code:'X',message:'Refused'}}),{status});
+        if(path.includes('/seasons/'))return new Response(JSON.stringify({capabilities:['subsystem-states']}),{status:200});
+        return new Response(JSON.stringify(path.startsWith('/api/robots?')?{items:[{id:doc.id},{id:'other'}]}:{document:doc}),{status:200});
+    });
+    const listed=async()=>(await cloudLibrary()).items.map(r=>r.id);
+    await saveShared(doc);
+    await assert.rejects(()=>deleteShared(doc.id),(e:ApiError)=>e.status===403);
+    assert.equal(sharedRevision(doc.id),1);assert.deepEqual(await listed(),[doc.id,'other'],'a refused delete changes nothing here');
+    for(status of [204,404]) {
+        await deleteShared(doc.id);
+        const sent=calls.at(-1)!;assert.equal(sent.method,'DELETE');assert.equal(sent.path,'/api/robots/'+doc.id);assert.equal(sent.headers['x-csrf-token'],'secret');
+        assert.equal(sharedRevision(doc.id),undefined);assert.deepEqual(await listed(),['other']);assert.equal(calls.at(-1)!.headers['x-csrf-token'],undefined);
+        await saveShared(doc);assert.equal(calls.at(-1)!.path,'/api/robots');assert.deepEqual(await listed(),[doc.id,'other']);
+    }
 });

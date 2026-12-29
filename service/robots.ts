@@ -57,8 +57,23 @@ export class Robots {
             catch(e) {if(e instanceof Conflict)throw new HttpError(409,'REVISION_CONFLICT','Robot changed. Reload before archiving.');throw e;}
             return response(200,this.publicMeta(row));
         }
+        if(method==='DELETE' && id && parts.length===1)return this.remove(session.user,id);
         if(method==='POST' && (!id || (parts.length===2 && parts[1]==='revisions')))return this.save(req,session.user,id);
         throw new HttpError(404,'NOT_FOUND','Route not found.');
+    }
+    /** Removes a robot and its history. Older revisions go first, so a request cut short leaves a robot that still opens and can be deleted again. */
+    private async remove(user: User, id: string) {
+        const table=this.config.dataTable, meta=await this.metadata(id), pk=this.pk(id);
+        if(meta.createdBy!==user.sub)throw new HttpError(403,'OWNER_REQUIRED','Only the creator can delete this robot.');
+        const changed=()=>new HttpError(409,'REVISION_CONFLICT','Robot changed or was archived. Reopen the Library and try again.');
+        if(meta.archived)throw changed();
+        const older=Array.from({length:meta.revision-1},(_,i)=>revKey(i+1));
+        for(let i=0;i<older.length;i+=25)await Promise.all(older.slice(i,i+25).map(sk=>this.store.remove(table,pk,sk)));
+        try {await this.store.transaction([
+            {table,key:{pk,sk:'METADATA'},condition:{equals:{revision:meta.revision,archived:false}},delete:true},
+            {table,key:{pk,sk:revKey(meta.revision)},delete:true},
+        ]);} catch(e) {if(e instanceof Conflict)throw changed();throw e;}
+        return response(204);
     }
     private async save(req: Request, user: User, existingId?: string) {
         const body=object(json(req)), input=documentInput(body.document), id=existingId ?? input.document.id, pk=this.pk(id);
@@ -72,7 +87,11 @@ export class Robots {
             const row=await this.store.get(this.config.dataTable,idemPK,'REQUEST');
             if(!row)return undefined;
             if(row.requestHash!==requestHash)throw new HttpError(409,'IDEMPOTENCY_REUSE','Request key was already used for different content.');
-            return response(row.status,await this.version(row.robotId,row.revision));
+            // The robot was deleted after that request, so this one saves it again.
+            const saved=await this.store.get(this.config.dataTable,this.pk(row.robotId),revKey(row.revision));
+            if(!saved) {await this.store.remove(this.config.dataTable,idemPK,'REQUEST');return undefined;}
+            const {pk:_,sk:__,...result}=saved;
+            return response(row.status,result);
         };
         const prior=await previous();if(prior)return prior;
         const meta=existingId?await this.metadata(id):undefined;

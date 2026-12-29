@@ -25,7 +25,8 @@ export class MemoryStore implements Store {
     }
     async list(table:string,partition:string,limit:number,after?:Record<string,unknown>,index=true) {
         const rows=[...this.rows.entries()].filter(([k,v])=>k.startsWith(table+'\0') && (index?v.gsi1pk:v.pk)===partition).map(([,v])=>v).sort((a,b)=>String(index?b.gsi1sk:b.sk).localeCompare(String(index?a.gsi1sk:a.sk)));
-        const start=after?rows.findIndex(v=>v.pk===after.pk && v.sk===after.sk)+1:0,items=rows.slice(start,start+limit),last=items.at(-1);
+        // Like DynamoDB, a cursor still works after the row it names is gone.
+        const order=index?'gsi1sk':'sk',next=after?rows.findIndex(v=>String(v[order]).localeCompare(String(after[order]))<0):0,start=next<0?rows.length:next,items=rows.slice(start,start+limit),last=items.at(-1);
         return {items:structuredClone(items),...(last && start+limit<rows.length?{cursor:index?{pk:last.pk,sk:last.sk,gsi1pk:last.gsi1pk,gsi1sk:last.gsi1sk}:{pk:last.pk,sk:last.sk}}:{})};
     }
 }

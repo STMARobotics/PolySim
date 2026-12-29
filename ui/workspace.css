@@ -471,3 +471,18 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 .runtime-hud .hud-blue strong{color:#7db5ff}.runtime-hud .hud-red strong{color:#ff8a97}
 #app .workspace[data-drive=multiplayer] .station-tools,#app .workspace[data-drive=multiplayer] .restart-drive{display:none!important}
 @media(max-width:520px){.mp-alliances{gap:8px}.multiplayer{padding:12px}}
+#toast{top:auto;right:auto;margin:0;overflow:visible}
+.library-dialog .card-delete{margin-left:auto;color:#ffa3ae}
+.library-dialog .card-delete:hover{background:#b92135;color:#fff}
+dialog.confirm-dialog{width:420px;padding:20px}
+.confirm-dialog h2{margin:0;font-size:22px;line-height:1.2;overflow-wrap:anywhere}
+.confirm-dialog p{margin:12px 0 20px;font-size:15px;line-height:1.5}
+.confirm-actions{display:flex;justify-content:flex-end;gap:10px}
+.gear-tools{display:none;align-items:center;gap:5px;padding-left:10px;border-left:1px solid #40597e;font-size:13px;color:#deebff}
+.gear-tools>span{margin-right:5px;white-space:nowrap}
+.gear-tools button{min-height:25px;padding:0 7px;border:1px solid #6d9ddf;background:#0c2f67;color:#fff;font-size:13px;line-height:1;font-variant-numeric:tabular-nums}
+.gear-tools button[aria-pressed=true]{background:#ffe044;border-color:#ffe044;color:#15356d;font-weight:750}
+[data-view=drive] .gear-tools{display:flex}
+.library-dialog .card-footer{gap:5px}
+.library-dialog .card-footer button{padding-inline:9px}.library-dialog .card-footer .text-button{padding-inline:5px}
+@media(max-width:880px){#app .workspace[data-view=drive] .viewport-toolbar{height:auto;flex-wrap:wrap;justify-content:flex-start;padding:4px 8px;gap:5px 8px}}

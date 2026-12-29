@@ -51,7 +51,7 @@ export class BackendStack extends cdk.Stack {
         const parameterArn=this.formatArn({service:'ssm',resource:'parameter',resourceName:config.googleSecretParameter.slice(1)});
         auth.addToRolePolicy(new iam.PolicyStatement({actions:['ssm:GetParameter'],resources:[parameterArn]}));
         auth.addToRolePolicy(new iam.PolicyStatement({actions:['kms:Decrypt'],resources:['*'],conditions:{StringEquals:{'kms:ViaService':`ssm.${this.region}.amazonaws.com`,'kms:EncryptionContext:PARAMETER_ARN':parameterArn}}}));
-        robots.addToRolePolicy(new iam.PolicyStatement({actions:['dynamodb:GetItem','dynamodb:PutItem','dynamodb:ConditionCheckItem','dynamodb:Query'],resources:[data.tableArn,data.tableArn+'/index/GSI1']}));
+        robots.addToRolePolicy(new iam.PolicyStatement({actions:['dynamodb:GetItem','dynamodb:PutItem','dynamodb:DeleteItem','dynamodb:ConditionCheckItem','dynamodb:Query'],resources:[data.tableArn,data.tableArn+'/index/GSI1']}));
         const access=new logs.LogGroup(this,'ApiAccessLogs',{retention:logs.RetentionDays.ONE_WEEK,removalPolicy:cdk.RemovalPolicy.RETAIN});
         this.httpApi=new api.HttpApi(this,'HttpApi',{apiName:'polysim-api',createDefaultStage:true});
         const stage=this.httpApi.defaultStage!.node.defaultChild as api.CfnStage;
@@ -61,6 +61,7 @@ export class BackendStack extends cdk.Stack {
         route('/api/auth/start',[api.HttpMethod.GET],auth);route('/api/auth/callback',[api.HttpMethod.GET],auth);route('/api/auth/session',[api.HttpMethod.GET],auth);route('/api/auth/logout',[api.HttpMethod.POST],auth);
         route('/api/robots',[api.HttpMethod.GET,api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}',[api.HttpMethod.GET],robots);
+        route('/api/robots/{robotId}',[api.HttpMethod.DELETE],robots);
         route('/api/robots/{robotId}/revisions',[api.HttpMethod.GET,api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}/revisions/{revision}',[api.HttpMethod.GET],robots);
         route('/api/robots/{robotId}/archive',[api.HttpMethod.PATCH],robots);
