@@ -27,6 +27,39 @@ export function guidesFor(d:RobotDocument):Guide[] {
         box('reach',outX,outY,Math.max(limits.startHeight,...rows.map(r=>r.z)),false,`Reach limit · ${+(limits.reach/INCH).toFixed(1)} in`),
         box('start',x,y,limits.startHeight,true,`Starting height limit · ${+(limits.startHeight/INCH).toFixed(1)} in`)];
 }
+/** Where a flat plane cuts the box the guides fill, as corners in order. The box grows to reach a center outside it. */
+export function crossSection(guides:readonly Guide[],center:Vec3,normal:Vec3):Vec3[] {
+    const points=guides.flatMap(g=>g.loops.flat());if(!points.length)return [];
+    const low=center.map((c,i)=>Math.min(c,i===2?0:Infinity,...points.map(p=>p[i]))),high=center.map((c,i)=>Math.max(c,...points.map(p=>p[i])));
+    const corners=[0,1,2,3,4,5,6,7].map(n=>[0,1,2].map(i=>n>>i&1?high[i]:low[i]) as Vec3),side=corners.map(p=>p.reduce((sum,v,i)=>sum+(v-center[i])*normal[i],0));
+    const cut:Vec3[]=[],add=(p:Vec3)=>{if(!cut.some(c=>c.every((v,i)=>Math.abs(v-p[i])<1e-6)))cut.push(p);};
+    for(let a=0;a<8;a++)for(const bit of [1,2,4]) {
+        const b=a|bit;if(b===a)continue;
+        if(Math.abs(side[a])<1e-9)add(corners[a]);
+        if(Math.abs(side[b])<1e-9)add(corners[b]);
+        if(side[a]*side[b]<-1e-18){const t=side[a]/(side[a]-side[b]);add(corners[a].map((v,i)=>v+(corners[b][i]-v)*t) as Vec3);}
+    }
+    if(cut.length<3)return [];
+    // Put them in order around the middle.
+    const n=new THREE.Vector3(...normal).normalize(),u=new THREE.Vector3(...(Math.abs(n.z)<.9?[0,0,1]:[1,0,0]) as Vec3).cross(n).normalize(),v=n.clone().cross(u);
+    const middle=cut.reduce((sum,p)=>sum.add(new THREE.Vector3(...p)),new THREE.Vector3()).divideScalar(cut.length);
+    const angle=(p:Vec3)=>{const d=new THREE.Vector3(...p).sub(middle);return Math.atan2(d.dot(v),d.dot(u));};
+    return cut.sort((a,b)=>angle(a)-angle(b));
+}
+/** A see-through plane across the guides, to line a subsystem up while it moves along one arrow. */
+export class GhostPlane extends THREE.Group {
+    private fill=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({transparent:true,opacity:.22,side:THREE.DoubleSide,depthWrite:false}));
+    private edge=new THREE.LineLoop(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({transparent:true,opacity:.9}));
+    constructor(){super();this.visible=false;this.add(this.fill,this.edge);}
+    show(corners:readonly Vec3[],color:number) {
+        this.visible=corners.length>2;if(!this.visible)return;
+        const points=corners.map(p=>new THREE.Vector3(...p));
+        this.fill.geometry.dispose();this.edge.geometry.dispose();
+        this.fill.geometry=new THREE.BufferGeometry().setFromPoints(points).setIndex(points.slice(2).flatMap((_,i)=>[0,i+1,i+2]));
+        this.edge.geometry=new THREE.BufferGeometry().setFromPoints(points);
+        this.fill.material.color.setHex(color);this.edge.material.color.setHex(color);
+    }
+}
 /** Draws the guides. Add it to the robot so they stay around it. */
 export class Guides extends THREE.Group {
     private key='';

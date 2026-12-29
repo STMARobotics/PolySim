@@ -17,6 +17,8 @@ export const acceptedTypes=(d:Pick<RobotDocument,'seasonId'>,s:{accepts?:string[
 export function createSeasonRobot(seasonId:string):RobotDocument {
  const d=sampleRobot(),season=seasonFor(seasonId);d.seasonId=season.id;d.name=season.id==='reefscape-2025'?'REEFSCAPE prototype':d.name;d.field=structuredClone(season.defaults);
  for(const surface of d.surfaces)surface.accepts=season.pieceTypes.map(p=>p.id);
+ // Cards with a port for each of several pieces need action cards lower to keep those ports level.
+ if(season.pieceTypes.length>1)for(const surface of d.surfaces)d.layout[surface.id][1]+=24;
  for(const edge of d.edges)edge.pieceType=season.pieceTypes[0].id;
  for(const type of season.pieceTypes.slice(1))for(const edge of [...d.edges].filter(e=>!d.surfaces.some(s=>s.id===e.source||s.id===e.target)))d.edges.push({...edge,id:edge.id+':'+type.id,pieceType:type.id});
  return syncSurfaceLinks(d);

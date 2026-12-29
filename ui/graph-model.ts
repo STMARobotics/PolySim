@@ -3,9 +3,12 @@ import {transitionInputLabel} from '../contracts/triggers';
 import type { RobotDocument, Subsystem } from '../contracts/model';
 import {ANY_STATE} from '../contracts/states';
 import {pieceTypesFor,acceptedTypes} from '../seasons/registry';
+/** How far below a subsystem's top an action card sits for their ports to be level. */
+export const actionDrop=(document:RobotDocument)=>pieceTypesFor(document).length>1?48:24;
+/** Each game piece has its own height on every card, far enough apart for a label on each line. */
 export function nodePorts(document:RobotDocument,id:string,states=false) {
- const node=graphNode(document,id),action=document.surfaces.find(s=>s.id===id),types=states?[{id:'',name:'State'}]:pieceTypesFor(document).filter(p=>!action||acceptedTypes(document,action).includes(p.id));
- const ports=types.map((type,i)=>({type:type.id,label:type.name,y:types.length===1?node.portY:(action?48:72)+i*GRAPH_GRID,color:pieceTypesFor(document).findIndex(p=>p.id===type.id)<=0?'#ffe044':'#4b9cff'}));
+ const node=graphNode(document,id),action=document.surfaces.find(s=>s.id===id),all=pieceTypesFor(document),types=states?[{id:'',name:'State'}]:all.filter(p=>!action||acceptedTypes(document,action).includes(p.id));
+ const ports=types.map(type=>({type:type.id,label:type.name,y:states||all.length===1?node.portY:(action?24:72)+all.findIndex(p=>p.id===type.id)*2*GRAPH_GRID,color:all.findIndex(p=>p.id===type.id)<=0?'#ffe044':'#4b9cff'}));
  return {inputs:action?.type==='intake'||id===ANY_STATE?[]:ports,outputs:ports};
 }
 
@@ -27,10 +30,13 @@ export function nodePosition(document: RobotDocument, id: string): [number, numb
 }
 
 export function transitionLabel(points:Point[],labelWidth:number,obstacles:GraphRect[],lane=0,labels:GraphRect[]=[]) {
-    const labelRects=[...obstacles,...labels];
-    const candidates=points.slice(1,-1).flatMap((p,i)=>[.25,.75,.5].map(t=>({p:snapGraphPoint([p[0]+(points[i+2][0]-p[0])*t,p[1]+(points[i+2][1]-p[1])*t]),length:Math.hypot(p[0]-points[i+2][0],p[1]-points[i+2][1]),horizontal:p[1]===points[i+2][1]})));
-    const collides=(p:Point)=>labelRects.some(r=>p[0]+labelWidth/2+8>r.x&&p[0]-labelWidth/2-8<r.x+r.width&&p[1]+28>r.y&&p[1]-28<r.y+r.height);
-    let center=candidates.sort((a,b)=>Number(b.horizontal)-Number(a.horizontal)||b.length-a.length).find(({p})=>!collides(p))?.p;
+    const candidates=points.slice(1,-1).flatMap((p,i)=>[.5,.25,.75].map(t=>({p:snapGraphPoint([p[0]+(points[i+2][0]-p[0])*t,p[1]+(points[i+2][1]-p[1])*t]),length:Math.hypot(p[0]-points[i+2][0],p[1]-points[i+2][1]),horizontal:p[1]===points[i+2][1]})));
+    const covers=(p:Point,r:GraphRect,pad:number)=>p[0]+labelWidth/2+8>r.x&&p[0]-labelWidth/2-8<r.x+r.width&&p[1]+24+pad>r.y&&p[1]-24-pad<r.y+r.height;
+    // Labels on neighbouring lines may stack right against each other.
+    const collides=(p:Point)=>obstacles.some(r=>covers(p,r,4))||labels.some(r=>covers(p,r,0));
+    // A short stretch by a port is where other lines leave too, so a longer one further on is better.
+    const roomy=(c:typeof candidates[number])=>Number(c.horizontal&&c.length>labelWidth+24);
+    let center=candidates.sort((a,b)=>roomy(b)-roomy(a)||b.length-a.length).find(({p})=>!collides(p))?.p;
     let leader='';
     if(!center){center=snapGraphPoint([(points[0][0]+points.at(-1)![0])/2,Math.min(...obstacles.map(r=>r.y))-48-lane*72]);for(let i=0;i<100&&collides(center);i++)center[1]-=72;leader=roundedRoute(routeGrid(snapGraphPoint(routePoint(points,.5)),center,obstacles));}
     return {center,leader};
@@ -78,10 +84,9 @@ export function stateGraph(document:RobotDocument,sub?:Subsystem):RobotDocument 
     const graph:RobotDocument={...document,subsystems:(sub?.states ?? []).map(state=>({id:state.id,name:state.name,states:[state],position:state.position,size:state.size,yaw:state.yaw,capacity:state.capacity,solid:!state.ignoreCollision})),surfaces:[],edges:(sub?.stateTransitions ?? []).map(e=>({...e,priority:0,concurrency:1})),layout:{...sub?.stateLayout}};
     if(!sub)return graph;
     if(!graph.layout[ANY_STATE]) {
-        // Until it is moved, keep it above the first state and clear of the others.
-        const taken=graph.subsystems.map(s=>nodePosition(graph,s.id)),place:Point=[48,-72];
-        while(taken.some(([x,y])=>x<place[0]+168&&x+168>place[0]&&y<place[1]+120&&y+168>place[1]))place[1]-=144;
-        graph.layout[ANY_STATE]=place;
+        // Until it is moved, keep it centered below every other state.
+        const states=graph.subsystems.map(s=>nodePosition(graph,s.id)),xs=states.map(p=>p[0]),ys=states.map(p=>p[1]);
+        graph.layout[ANY_STATE]=states.length?snapGraphPoint([(Math.min(...xs)+Math.max(...xs))/2,Math.max(...ys)+288]):[48,96];
     }
     graph.subsystems.push({id:ANY_STATE,name:'Any State',position:[0,0,0],size:[1,1,1],yaw:0,capacity:0,solid:false});
     return graph;

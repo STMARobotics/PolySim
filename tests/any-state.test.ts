@@ -29,10 +29,11 @@ test('every subsystem graph has one Any State node with an output and no input',
     assert.equal(stateGraph(sampleRobot()).subsystems.length,0);
 });
 
-test('Any State avoids other states until placed, then stays put, and its transitions route from its port',()=>{
+test('Any State starts centered below the other states until placed, then stays put, and its transitions route from its port',()=>{
     const {d,sub,middle,stow}=robot();sub.stateLayout![middle.id]=[48,-96];
     const graph=stateGraph(d,sub),rect=(id:string)=>{const [x,y]=nodePosition(graph,id),g=graphNode(graph,id);return {x,y,r:x+g.width,b:y+g.height};};
-    const any=rect(ANY_STATE);
+    const any=rect(ANY_STATE),others=sub.states!.map(s=>rect(s.id)),middleX=(Math.min(...others.map(r=>r.x))+Math.max(...others.map(r=>r.r)))/2;
+    assert.ok(Math.abs((any.x+any.r)/2-middleX)<=12);assert.ok(any.y>Math.max(...others.map(r=>r.b)));
     for(const state of sub.states!){const s=rect(state.id);assert.ok(any.r<=s.x||s.r<=any.x||any.b<=s.y||s.b<=any.y);}
     sub.stateLayout![ANY_STATE]=[-240,240];
     const placed=stateGraph(d,sub);assert.deepEqual(nodePosition(placed,ANY_STATE),[-240,240]);

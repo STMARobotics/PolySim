@@ -1,6 +1,6 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
-import {createAction,ticksFor,type RobotDocument} from '../contracts/model';
+import {createAction,ticksFor,type RobotDocument,type Vec3} from '../contracts/model';
 import {ensureField} from '../contracts/field-validation';
 import {INCH} from '../contracts/inch-grid';
 import {previewDocument} from '../contracts/states';
@@ -8,7 +8,7 @@ import {createSeasonRobot} from '../seasons/registry';
 import {OuttakePreview,PREVIEW_TICKS} from '../simulation/outtake-preview';
 import {RAPIER,startPose} from '../simulation/runtime';
 import {seasonFor} from '../seasons/registry';
-import {guidesFor} from '../ui/guides';
+import {crossSection,guidesFor} from '../ui/guides';
 import {outputTrajectories} from '../ui/trajectory';
 before(()=>RAPIER.init());
 const robot=(season='reefscape-2025')=>{const d=previewDocument(ensureField(createSeasonRobot(season)),{});return {d,out:d.surfaces.find(s=>s.type==='outtake')!};};
@@ -60,4 +60,22 @@ test('guides show each scoring height once and the season’s limits around the 
     d.basics.length+=.1;assert.ok(near(guidesFor(d).find(g=>g.kind==='reach')!.halfLength,reach.halfLength+.05));
     d.field!.scoringElements[0].position[2]=1;d.field!.scoringElements[0].name='Blue tower';assert.ok(guidesFor(d).some(g=>g.label==='Tower · 39.4 in'));
     const practice=guidesFor(robot('practice-balls').d);assert.deepEqual(practice.map(g=>g.kind),['score'],'no invented limits');
+});
+test('the ghost plane reaches the edges of the guides, whichever way the subsystem is turned',()=>{
+    const {d}=robot(),guides=guidesFor(d),x=d.basics.length/2+18*INCH,y=d.basics.width/2+18*INCH,top=guides.find(g=>g.label?.startsWith('Net'))!.z;
+    const range=(points:readonly Vec3[],i:number)=>[Math.min(...points.map(p=>p[i])),Math.max(...points.map(p=>p[i]))],same=(a:number[],b:number[])=>assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1e-6),a+' is not '+b);
+    const flat=crossSection(guides,[.1,.05,.6],[0,0,1]);
+    assert.equal(flat.length,4);same(range(flat,0),[-x,x]);same(range(flat,1),[-y,y]);same(range(flat,2),[.6,.6]);
+    const across=crossSection(guides,[.1,.05,.6],[1,0,0]);
+    assert.equal(across.length,4);same(range(across,0),[.1,.1]);same(range(across,1),[-y,y]);same(range(across,2),[0,top]);
+    const side=crossSection(guides,[.1,.05,.6],[0,1,0]);
+    same(range(side,0),[-x,x]);same(range(side,1),[.05,.05]);same(range(side,2),[0,top]);
+    // Turned: every corner is on the plane and on the edge of the guides, and the outline doesn't cross itself.
+    const normal:Vec3=[.6,.48,.64],center:Vec3=[.1,.05,.9],turned=crossSection(guides,center,normal);assert.ok(turned.length>=4);
+    const turn=turned.map((p,i)=>{const q=turned[(i+1)%turned.length],r=turned[(i+2)%turned.length],u=q.map((v,k)=>v-p[k]),w=r.map((v,k)=>v-q[k]);return Math.sign((u[1]*w[2]-u[2]*w[1])*normal[0]+(u[2]*w[0]-u[0]*w[2])*normal[1]+(u[0]*w[1]-u[1]*w[0])*normal[2]);});
+    assert.equal(new Set(turn).size,1);
+    for(const p of turned){assert.ok(Math.abs(p.reduce((sum,v,i)=>sum+(v-center[i])*normal[i],0))<1e-6);assert.ok([[x,Math.abs(p[0])],[y,Math.abs(p[1])],[top,p[2]],[0,p[2]]].some(([a,b])=>Math.abs(a-b)<1e-6));}
+    // Past the limits it still goes through the subsystem.
+    assert.equal(crossSection(guides,[0,0,3],[0,0,1]).length,4);assert.equal(crossSection(guides,[3,0,1],[1,0,0]).length,4);
+    assert.deepEqual(crossSection([],[0,0,1],[0,0,1]),[]);
 });

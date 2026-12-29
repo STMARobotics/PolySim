@@ -16,6 +16,8 @@ export interface Scene {
     graphMode:'travel'|'states';
     /** The subsystem whose states graph is showing. */
     stateOwner:string;
+    /** Whether the dotted scoring heights are showing. */
+    guides:boolean;
     /** States that have been open since the step began. */
     seen:ReadonlySet<string>;
     /** Whether the step's control has been clicked. */
@@ -41,11 +43,13 @@ export interface Step {
     drag?:From<[Spot,Spot]|undefined>;
     /** Points the camera at the robot, or at an outtake's dotted line. */
     look?:'robot'|'path';
+    /** Puts the panel in the middle of the page. */
+    centered?:true;
     /** The nodes to zoom the graph to. Without them it shows everything. */
     near?:From<(string|undefined)[]>;
     /** What the user has to do first, as checkboxes. The button is disabled until all of them are checked. */
     checks?:From<readonly Check[]>;
-    /** The button's label. Without one, the click the step asks for opens another screen, and the tutorial follows. */
+    /** The button's label. Without one there is no button or checkboxes: the click the step asks for opens another screen, and the tutorial follows. */
     next?:string;
     /** A control that only works during this step. */
     click?:string;
@@ -157,7 +161,7 @@ const closeUp=(near:Step['near'],list:Step[]):Step[]=>list.map(step=>({...step,n
 
 export const steps:readonly Step[]=[
     ...group('Welcome','library',undefined,
-        {next:'Got it',text:'<b>Welcome to PolySim!</b> Use it to quickly design and test robot <b>architectures</b>: what a robot can do, not how each subsystem gets built. It helps your team pick the best robot capabilities before the design stage starts.'},
+        {next:'Got it',text:'<b>Welcome to PolySim!</b> Use it to quickly design and test robot <b>architectures</b>. Create robots you can take into multiplayer in just a few minutes.'},
         {click:'new',checks:(_,s)=>[['New robot created',s.clicked]],show:()=>[action('new')],
             text:(_,s)=>`Let’s build a robot that scores coral. Click <b>＋ New robot</b>.${s.unsaved?`<br><br><b>Careful:</b> ${s.unsaved} has changes you haven’t saved, and the new robot replaces it. To keep them, choose Leave and save first.`:''}`}),
     ...group('Welcome','edit',undefined,
@@ -179,7 +183,7 @@ export const steps:readonly Step[]=[
         {click:'add',show:()=>[action('add')],next:'Next',checks:p=>[['Subsystem added',!!p.intake]],makes:p=>p.intake,text:'A robot is made of <b>subsystems</b>, like an intake, an elevator or an end effector. Each one can hold game pieces and pass them on. Click <b>＋ Subsystem</b> to add your first one.'}),
     ...group('Ground intake','edit',p=>p.intake?.id,
         {next:'Ok',show:()=>[NAME],text:'Here’s your subsystem. Click its name, <b>New subsystem</b>, and rename it to <b>Intake</b>.',checks:(p,s)=>[renamed(s,NAME_INPUT,p.intake?.name,'New subsystem')]},
-        {next:'Got it',show:()=>['.edit-tools'],text:'<b>Move</b> slides the box along its arrows. <b>Resize</b> stretches it. <b>Rotate</b> turns it with the rings.<br><br>The <b>red</b> arrow points to the front of the robot.'},
+        {next:'Got it',show:()=>['.transform-tools'],text:'<b>Move</b> slides the box along its arrows. <b>Resize</b> stretches it. <b>Rotate</b> turns it with the rings.<br><br>The <b>red</b> arrow points to the front of the robot.'},
         {next:'Finished',checks:p=>[moved(p.rest),resized(p.rest)],show:()=>['.stage'],text:'This is a <b>ground coral intake</b>. Shape it the way it looks when it’s <b>out and collecting</b>: low to the floor and sticking out past the front of the robot, but by less than a foot.',advice:p=>p.rest&&intakeAdvice(p.robot,p.rest)}),
     ...group('Ground intake','edit',p=>p.rest?.id,
         {next:'Makes sense',show:p=>[listed(p.rest?.id),heading(p.rest?.id)],text:'A <b>state</b> is one position a subsystem can be in. Subsystems that move need more than one, like one to pick up and one to score. On a real robot this intake would fold in, but for testing it can just stay out. One state is enough.'},
@@ -211,8 +215,9 @@ export const steps:readonly Step[]=[
     ...group('End effector','edit',p=>p.score?.id,
         {next:'Renamed it',show:()=>[field('state.name')],text:'This is your new state. Rename it to <b>Score L2 State</b>.',checks:(p,s)=>[renamed(s,input('state.name'),p.score?.name,'New State')]},
         {next:'Got it',show:p=>[heading(p.start?.id),heading(p.score?.id)],text:'Now there are two states. <b>Default</b> marks the one the robot begins the match in. Keep it on <b>Starting State</b>.',todo:p=>p.start?.isDefault?undefined:'Check Default on Starting State to go on.'},
-        {next:'Finished',checks:p=>[moved(p.score,p.start)],show:()=>['.stage',row('state.position.0')],text:'You’re now editing the <b>Score L2 State</b>. Move the box to roughly where it has to be to score on L2, about <b>32 inches</b> up (Z). The Starting State doesn’t change.',advice:p=>p.score&&scoreAdvice(p.score)},
-        {show:()=>['.two-buttons:has([data-drag-action])'],drag:p=>drag('[data-drag-action="outtake"]',p.effector&&{front:p.effector.id}),
+        {next:'Finished',checks:(p,s)=>[['Guides on',s.guides],moved(p.score,p.start)],show:(_,s)=>s.guides?['.stage',row('state.position.0')]:[action('guides')],
+            text:(_,s)=>`You’re now editing the <b>Score L2 State</b>. ${s.guides?'':'Click <b>Guides</b> to see how high L2 is. '}Move the box to roughly where it has to be to score on L2. Drag the blue arrow until it’s level with the <b>Reef L2</b> line, about <b>32 inches</b> up (Z).<br><br>The Starting State doesn’t change.`,advice:p=>p.score&&scoreAdvice(p.score)},
+        {show:()=>['.two-buttons:has([data-drag-action])'],
             next:'Next',checks:p=>[['Outtake added',p.shoot?.type==='outtake']],makes:p=>p.shoot,
             hint:p=>p.shoot?'That’s an intake. Choose Undo ↶ at the top, then drag ＋ Outtake.':p.stray?'That went on the Starting State. Choose Undo ↶ at the top and try again.':undefined,
             text:'Now add an <b>outtake</b>. Drag <b>＋ Outtake</b> onto the side of the end effector where the coral should come out. The front works well.'}),
@@ -295,7 +300,7 @@ export const steps:readonly Step[]=[
         {next:'Ok',show:()=>[action('drive:match')],text:'<b>Match</b> counts down 3, 2, 1, then gives you 2:30 to score as much as you can.'},
         {next:'Nice',show:()=>[action('drive:multiplayer')],text:'<b>Multiplayer</b> is for playing with your team, up to 3 against 3.'},
         {next:'Ready',show:()=>['.drivebar'],text:p=>`Drive with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and turn with <kbd>←</kbd> <kbd>→</kbd>. Hold ${key(p.collect)} to pick up coral, tap ${key(p.up)} to raise the end effector, and use ${key(p.release)} to score.<br><small>There’s coral on the floor behind you, and more drops when you drive up to a station in the corner.</small>`},
-        {next:'Start driving',text:'<b>Good luck!</b> If your robot isn’t perfect yet, that’s the whole point of this tool. Try it, change it and try again until you find the right architecture.'}),
+        {centered:true,next:'Start driving',text:'<b>Good luck!</b> If your robot isn’t perfect yet, that’s the whole point of this tool. Try it, change it and try again until you find the right architecture.'}),
 ];
 /** The first thing that would stop the robot from driving. */
 const problem=(d:RobotDocument)=>validate(d).find(issue=>issue.level==='error')?.message;

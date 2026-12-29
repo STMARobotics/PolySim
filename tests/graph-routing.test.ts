@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {orthogonalRoute,roundedRoute,occupyRoute,routeSegments,nearestRoutePosition,routePoint,type Point} from '../ui/graph-routing';
 import {graphNode,nodePosition,nodePorts,transitionCurve,GraphRoutes} from '../ui/graph-model';
 import {sampleRobot} from '../seasons/practice';
+import {createSeasonRobot,seasons} from '../seasons/registry';
+import {placeNodes} from '../ui/editor-model';
 import {ensureStates,addState} from '../contracts/states';
 import {parseDocument,syncSurfaceLinks} from '../contracts/model';
 import {gamepadControls,gamepadHeldBindings,driveBindings} from '../ui/drive-controls';
@@ -55,6 +57,23 @@ test('occupied routes take separate lanes and graph geometry aligns with the gri
     const occupied=new Map<string,number>(),first=orthogonalRoute([144,72],[576,72],[source,target]);occupyRoute(first.points,occupied);
     const second=orthogonalRoute([144,72],[576,72],[source,target],occupied);assert.notDeepEqual(second.points,first.points);check(second.points);
     const d=sampleRobot();for(const node of [...d.subsystems,...d.surfaces]){assert.ok(nodePosition(d,node.id).every(n=>n%24===0));const g=graphNode(d,node.id);assert.equal(g.width%24,0);assert.equal(g.height%24,0);for(const p of nodePorts(d,node.id).outputs)assert.equal(p.y%24,0);}
+});
+test('a new robot’s connections are straight lines with every label on its own line',()=>{
+    for(const {id} of seasons)for(const d of [createSeasonRobot(id),{...createSeasonRobot(id),layout:{}}]){
+        placeNodes(d);
+        const curves=[...new GraphRoutes().layout(d).values()];assert.equal(curves.length,d.edges.length);
+        for(const c of curves){assert.equal(new Set(c.points.map(p=>p[1])).size,1);assert.equal(c.leader,'');assert.equal(c.center[1],c.points[0][1]);}
+        assert.equal(new Set(curves.map(c=>c.center.join())).size,curves.length);
+    }
+});
+test('connections back to another row pass between the rows without crossing',()=>{
+    const card=(x:number,y:number)=>({x,y,width:144,height:144}),above=card(720,96),below=card(408,384);
+    for(const [from,to] of [[above,below],[{...above,y:384},{...below,y:96}]]){
+        const routes=[0,1].map(lane=>orthogonalRoute([from.x+144,from.y+72+lane*48],[to.x,to.y+72+lane*48],[from,to],undefined,[],lane));
+        for(const r of routes){assert.equal(r.blocked,false);check(r.points);assert.ok(r.points.every(p=>p[1]>=168&&p[1]<=504));}
+        const cells=routes.map(r=>{const m=new Map<string,number>();occupyRoute(r.points,m);return m;});
+        assert.deepEqual([...cells[0].keys()].filter(k=>cells[1].has(k)),[]);
+    }
 });
 test('gamepad buttons, triggers and stick directions normalize and obey transition trigger semantics',()=>{
     const pad=gamepadControls({axes:[.8,-.9,0,0],buttons:[{pressed:true,value:1,touched:true},{pressed:false,value:.8,touched:true}]});

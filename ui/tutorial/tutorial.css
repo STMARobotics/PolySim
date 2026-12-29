@@ -9,6 +9,7 @@
 #tutorial .tut-text small{font-size:14px;line-height:1.4;color:#40516f}
 #tutorial kbd{display:inline-block;min-width:22px;padding:0 5px;border:1px solid #8493ad;border-bottom-width:2px;border-radius:4px;background:#eef3fc;color:var(--ink);text-align:center;font-size:.88em;font-weight:700;line-height:1.35}
 #tutorial footer{display:flex;align-items:center;gap:8px;flex:none;padding:6px 12px 10px}
+#tutorial footer[hidden]{display:block;height:8px;padding:0}
 #tutorial .tut-checks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 12px;flex:1;min-width:0}
 #tutorial .tut-checks label{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;line-height:1.2;letter-spacing:0}
 #tutorial .tut-checks input{appearance:none;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;border:2px solid #5a6b8a;border-radius:4px;background:#fff;opacity:1}

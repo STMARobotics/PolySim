@@ -45,7 +45,7 @@ button:hover{background:#203455}
 .workspace[data-view=drive]>.stage{display:flex;grid-area:1/1}
 .stage{background:#0d1729}
 .viewport-toolbar,.graph-toolbar{height:34px;min-height:34px;flex:none;padding:0 12px;gap:10px;background:#111e34;border-bottom:1px solid #2b456a}
-.edit-tools{display:flex;align-items:center;gap:4px}
+.edit-tools,.transform-tools{display:flex;align-items:center;gap:4px}
 .edit-tools button{font-size:13px;line-height:1;padding:4px 10px}
 .edit-tools button.active{background:#233d65;color:#8fbfff;border:1px solid #368cff}
 .edit-tools [data-action="transform:scale"].active{background:#403a20;border-color:#ffd135;color:#ffe27c}
@@ -427,7 +427,7 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 #app #hud-time{font-variant-numeric:tabular-nums}
 @media(max-width:750px){
     #app .viewport-toolbar{height:auto;flex-wrap:wrap;padding:4px 6px;gap:5px}
-    #app .edit-tools{flex-wrap:wrap}
+    #app .edit-tools,#app .transform-tools{flex-wrap:wrap}
     #app .robot-tools button{font-size:12px;padding:3px}
     #app .library-header{flex-wrap:wrap}
 }

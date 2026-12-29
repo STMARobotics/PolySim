@@ -26,7 +26,7 @@ import { download, readDraft, readRobots, readRuns, saveDraft, saveRobot, saveRu
 import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, saveShared, sharedRevision, signedInUser, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
 import { metricsCSV } from './report';
 import { normalizeBinding, bindingLabel } from '../contracts/bindings';
-import { nextNodePosition } from './editor-model';
+import { placeNodes } from './editor-model';
 import type { DriverStation } from './camera-model';
 import { SimulationClient } from '../simulation/client';
 import { displayValue, storedValue, displayIssue, propertyStep, inchProperty, inchInputLimits } from './units';
@@ -35,7 +35,7 @@ if (cloudEnabled()) for (const [id, revision] of Object.entries(readCloudRevisio
 const canEditField=()=>signedInUser()?.email.toLowerCase()==='zack.osowski@stmarobotics.org';
 let saving = false;
 let doc = snapDocumentInches(ensureStates(readDraft() ?? createSeasonRobot('reefscape-2025'))), selected = doc.id, selectedFace: Face = '+X';
-for(const action of doc.surfaces)if(!doc.layout[action.id])doc.layout[action.id]=nextNodePosition(doc);
+placeNodes(doc);
 let mode: 'edit' | 'running' | 'paused' = 'edit', snapshot: Snapshot | undefined, workerReady = false, pendingPlay = false, isReplay = false;
 let robotEditable=!cloudEnabled() || !sharedRevision(doc.id);
 let librarySeason=doc.seasonId;
@@ -68,7 +68,7 @@ root.innerHTML = `
   </header>
   <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}${button('guides','Guides','text-button guides-toggle','Show scoring heights and size limits around the robot')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools"><div class="transform-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div>${button('guides','Guides','text-button guides-toggle','Show scoring heights and size limits around the robot')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
     <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
     <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
   </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" popover="manual" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
@@ -137,7 +137,7 @@ const commit = (change: (d: RobotDocument) => void) => {
     snapDocumentInches(doc);
     syncDefaults(doc);
     syncSurfaceLinks(doc);
-    for(const action of doc.surfaces)if(!doc.layout[action.id])doc.layout[action.id]=nextNodePosition(doc);
+    placeNodes(doc);
     simulationDirty = true;
     dirty = true;
     safeSaveDraft();
@@ -171,7 +171,7 @@ function assignFace(owner:string,face:Face,type:Surface['type']|'score') {
     const sub=doc.subsystems.find(s=>s.id===owner);if(!sub)return;
     const state=currentState(sub);
     if(doc.surfaces.some(s=>s.owner===owner&&s.stateId===state.id&&s.type===type&&s.faces.includes(face))){toast('That face already has this action type in this state.');return;}
-    commit(d=>{const action={...createAction(sub,type,face),stateId:state.id};d.surfaces.push(action);d.layout[action.id]=nextNodePosition(d);selected=action.id;stateOwner=owner;openStates[owner]=state.id;});
+    commit(d=>{const action={...createAction(sub,type,face),stateId:state.id};d.surfaces.push(action);selected=action.id;stateOwner=owner;openStates[owner]=state.id;});
 }
 
 let viewport: Viewport | undefined;
@@ -186,7 +186,7 @@ try {
         if (mode !== 'edit')
             return;
         const b = { id: id(), name: 'New subsystem', position, size, yaw: 0, capacity: 1, solid: true };
-        commit(d => { d.subsystems.push(b); d.layout[b.id] = nextNodePosition(d); selected = b.id; });
+        commit(d => { d.subsystems.push(b); selected = b.id; });
         drawing = false;
         viewport?.setDrawing(false);
         render();
@@ -262,6 +262,7 @@ const tutorial: Tutorial = new Tutorial({
     get view() { return activeView; },
     get graphMode() { return graphMode; },
     get stateOwner() { return stateOwner; },
+    get guides() { return guides; },
     get inspector() { return propertiesVisible; },
     get shared() { return cloudEnabled(); },
     get unsaved() { return dirty ? esc(doc.name) : undefined; },
@@ -285,7 +286,7 @@ const tutorial: Tutorial = new Tutorial({
     look: path => viewport?.look(path),
     front: which => activeView === 'edit' ? viewport?.locate(which, '+X') : undefined,
     glow: (which, strength) => viewport?.glowFace(which, '+X', strength),
-    robot: () => activeView === 'edit' ? viewport?.robotOnPage() : undefined,
+    robot: () => activeView === 'edit' ? viewport?.robotOnPage(true) : undefined,
     path: (which, atRest) => activeView === 'edit' ? viewport?.pathOnPage(which, atRest) ?? [] : [],
     toast,
     fit: () => { if (activeView === 'graph') graph.fit(); },
@@ -396,7 +397,7 @@ function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevisio
         send({ type: 'pause' });
     mode = 'edit';
     doc = syncSurfaceLinks(ensureStates(snapDocumentInches(ensureField(clone(next)))));librarySeason=doc.seasonId;
-    for(const action of doc.surfaces)if(!doc.layout[action.id])doc.layout[action.id]=nextNodePosition(doc);
+    placeNodes(doc);
     pendingPlay = false;
     stateEdgeSelection='';stateOwner='';
     simulationDirty = true;
@@ -961,7 +962,7 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action === 'add') {
-        commit(d => { const s = newSubsystem(); d.subsystems.push(s); d.layout[s.id] = nextNodePosition(d); selected = s.id; });
+        commit(d => { const s = newSubsystem(); d.subsystems.push(s); selected = s.id; });
         requestAnimationFrame(() => graph.fit());
         return;
     }
@@ -981,7 +982,7 @@ document.addEventListener('click', async e => {
         const original = doc.subsystems.find(s => s.id === selected);
         if (!original)
             return;
-        commit(d=>{const sub=duplicateSubsystem(d,original);d.layout[sub.id]=nextNodePosition(d);selected=sub.id;openStates[sub.id]=sub.states!.find(s=>s.isDefault)!.id;});
+        commit(d=>{const sub=duplicateSubsystem(d,original);selected=sub.id;openStates[sub.id]=sub.states!.find(s=>s.isDefault)!.id;});
         toast('Subsystem and states duplicated.');
         return;
     }

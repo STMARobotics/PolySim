@@ -54,6 +54,7 @@ export class Tutorial {
     private robot='';
     private warned=false;
     private wasClicked=false;
+    private guided=false;
     /** The states opened during each step, so going back to one doesn't start it over. */
     private seen=new Map<number,Set<string>>();
     /** What this step has already brought into view, so the user can scroll away again. */
@@ -120,8 +121,8 @@ export class Tutorial {
         this.host.fit();
     }
     private get scene():Scene {
-        const {document:robot,view,graphMode,stateOwner,shared,unsaved}=this.host;
-        return {document:robot,view,graphMode,stateOwner,shared,unsaved,seen:this.seen.get(this.index)??new Set(),clicked:this.wasClicked,
+        const {document:robot,view,graphMode,stateOwner,guides,shared,unsaved}=this.host;
+        return {document:robot,view,graphMode,stateOwner,guides,shared,unsaved,seen:this.seen.get(this.index)??new Set(),clicked:this.wasClicked,
             typed:selector=>{const field=document.activeElement;return field instanceof HTMLInputElement&&field.matches(selector)?field.value:undefined;}};
     }
     /** Whether everything the step asks for is done. */
@@ -129,6 +130,7 @@ export class Tutorial {
     private go(index:number) {
         const step=steps[index];
         if(!step){this.close();return;}
+        this.guided=this.host.guides;
         this.index=index;this.warned=this.wasClicked=false;this.scrolled.clear();
         this.home();
         if(this.wander(step.at))this.host.show(step.at);
@@ -186,6 +188,8 @@ export class Tutorial {
         const lost=steps.findIndex((s,i)=>i<this.index&&s.makes&&!s.makes(parts));
         if(lost>=0){this.go(lost);return;}
         for(const state of parts.effector?.states??[])if(host.isSelected(state.id))this.seen.set(this.index,new Set(this.seen.get(this.index)).add(state.id));
+        // Turning the guides on gives the panel more to stay off.
+        if(host.guides!==this.guided){this.guided=host.guides;this.subject='';}
         const scene=this.scene;
         if(!step.next&&step.checks&&this.ready(step,parts,scene)){this.go(this.index+1);return;}
         const guide=this.guide(step,parts,scene);
@@ -195,9 +199,11 @@ export class Tutorial {
     }
     private write({text,hint,checks,lost}:Guide) {
         const next=this.find('[data-tut=next]') as HTMLButtonElement,step=steps[this.index];
-        const boxes=checks.map(([label,done])=>`<label><input type="checkbox" disabled${done?' checked':''}>${label}</label>`).join('');
-        for(const [el,html] of [[this.find('.tut-text'),text],[this.find('.tut-hint'),hint??''],[this.find('.tut-checks'),boxes],[next,step.next??'Next']] as const)if(el.dataset.shown!==html){el.dataset.shown=html;el.innerHTML=html;}
-        next.hidden=!!lost;
+        // Steps that end with a click in the app move on by themselves, so there is nothing to check off or press.
+        const boxes=(step.next?checks:[]).map(([label,done])=>`<label><input type="checkbox" disabled${done?' checked':''}>${label}</label>`).join('');
+        for(const [el,html] of [[this.find('.tut-text'),text],[this.find('.tut-hint'),hint??''],[this.find('.tut-checks'),boxes],[next,step.next??'']] as const)if(el.dataset.shown!==html){el.dataset.shown=html;el.innerHTML=html;}
+        next.hidden=!!lost||!step.next;
+        this.find('footer').hidden=!step.next&&this.find('[data-tut=back]').hidden;
         next.disabled=checks.some(([,done])=>!done)||!!step.todo?.(partsOf(this.host.document),this.scene);
     }
     private guide(step:Step,parts:Parts,scene:Scene):Guide {
@@ -272,6 +278,12 @@ export class Tutorial {
     /** Puts the panel beside what the step is about, and moves it again only when something gets in the way. */
     private arrange({show,drag,lost}:Guide,now:number) {
         const {w,h}=this.size,subject=this.index+(lost?show.join():''),fresh=this.subject!==subject,{spot}=this;
+        if(steps[this.index].centered&&!lost) {
+            const x=Math.round((innerWidth-w)/2),y=Math.round((innerHeight-h)/2);
+            this.subject=subject;
+            if(spot?.x!==x||spot.y!==y||spot.w!==w||spot.h!==h)this.move({x,y,w,h});
+            return;
+        }
         // A hint makes the panel taller. Growing upward keeps the button under the pointer.
         if(spot&&!fresh&&(spot.w!==w||spot.h!==h)){this.move({x:spot.x,y:Math.max(EDGE,spot.y+spot.h-h),w,h});this.cost=Infinity;}
         if(!fresh&&(this.pressing||now-this.lastCheck<200))return;

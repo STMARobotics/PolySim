@@ -36,7 +36,7 @@ const user:Record<string,(d:RobotDocument,p:Parts,s:Scene)=>void>={
     'It won’t hold algae':(_,p)=>{p.start!.capacities!.algae=0;},
     'Click <b>＋ Add state</b>':d=>{addState(d,d.subsystems[1],d.subsystems[1].states![0]);},
     'Rename it to <b>Score L2 State</b>':(_,p)=>{p.score!.name='Score L2 state';},
-    'about <b>32 inches</b> up':d=>place(d,1,1,inches(12,0,32),inches(8,8,8)),
+    'about <b>32 inches</b> up':(d,_,s)=>{s.guides=true;place(d,1,1,inches(12,0,32),inches(8,8,8));},
     'Drag <b>＋ Outtake</b>':d=>surface(d,1,1,'outtake','+X'),
     'Rename it to <b>Score L2</b>.':(_,p)=>{p.shoot!.name='Score L2';},
     'just like on the intake':(_,p)=>{p.shoot!.accepts=['coral'];},
@@ -54,7 +54,7 @@ const user:Record<string,(d:RobotDocument,p:Parts,s:Scene)=>void>={
 };
 /** Follows every step the way the page does, calling back at each one. */
 function follow(at:(step:Step,parts:Parts,scene:Scene,text:string)=>void=()=>{}) {
-    const document=blank(),scene:Scene={document,view:'edit',graphMode:'travel',stateOwner:'',seen:new Set(),clicked:false,typed:()=>undefined,shared:true},used=new Set<string>();
+    const document=blank(),scene:Scene={document,view:'edit',graphMode:'travel',stateOwner:'',guides:false,seen:new Set(),clicked:false,typed:()=>undefined,shared:true},used=new Set<string>();
     settle(document);
     for(const step of steps) {
         scene.seen=new Set();scene.clicked=false;
@@ -143,7 +143,7 @@ test('Moved and Resized are checked after the smallest change',()=>{
     assert.equal(checks(shape,()=>{}),'Moved false,Resized false');
     assert.equal(checks(shape,nudge(0,0,'position')),'Moved true,Resized false');
     assert.equal(checks(shape,nudge(0,0,'size')),'Moved false,Resized true');
-    assert.equal(checks('about <b>32 inches</b> up',nudge(1,1,'position')),'Moved true');
+    assert.equal(checks('about <b>32 inches</b> up',nudge(1,1,'position')),'Guides on false,Moved true');
 });
 test('a name or number counts while it is still being typed',()=>{
     const typing=(words:string,value:string)=>{let done:boolean|undefined;follow((step,parts,scene,text)=>{if(text.includes(words))done=step.checks!(parts,{...scene,typed:()=>value})[0][1];});return done;};

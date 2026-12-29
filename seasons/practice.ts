@@ -21,6 +21,6 @@ export function sampleRobot(): RobotDocument {
             { id: 'feed', source: 'hopper', target: 'launcher', duration: 0.35, key: 'j', trigger: 'hold', priority: 0, concurrency: 1 },
             { id: 'shoot', source: 'launcher', target: 'outtake', duration: 0, key: 'k', trigger: 'hold', priority: 0, concurrency: 1 },
         ],
-        layout: { intake: [35, 90], collector: [255, 90], hopper: [475, 90], launcher: [695, 90], outtake: [915, 90] },
+        layout: { intake: [48, 120], collector: [408, 96], hopper: [720, 96], launcher: [1032, 96], outtake: [1344, 120] },
     });
 }

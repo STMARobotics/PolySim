@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeBinding, bindingLabel } from '../contracts/bindings';
-import { nextNodePosition, fillBounds, inventoryFraction, resizedDimensions } from '../ui/editor-model';
+import { nextNodePosition, placeNodes, fillBounds, inventoryFraction, resizedDimensions } from '../ui/editor-model';
 import { sampleRobot } from '../seasons/practice';
 import { validate } from '../contracts/model';
 import { GraphEngine } from '../simulation/graph';
@@ -41,6 +41,27 @@ test('new graph modules never overlap existing nodes, including prior staggered 
             assert.ok(Math.abs(p[0] - existing[0]) >= 202 || Math.abs(p[1] - existing[1]) >= 104);
         d.layout['new-' + i] = p;
     }
+});
+test('new cards start with intakes on the left, subsystems in the middle and outtakes on the right', () => {
+    const robot=(x:Record<string,number>={})=>{
+        const d=sampleRobot(),[sub]=d.subsystems,[action]=d.surfaces;
+        d.edges=[];d.layout=Object.fromEntries(Object.entries(x).map(([id,at])=>[id,[at,96]]));
+        d.subsystems=['a','b','c'].map(id=>({...sub,id}));
+        // Outtakes come first, so the order they were added in cannot be what decides.
+        d.surfaces=(['outtake','outtake','intake','intake'] as const).map((type,i)=>({...action,id:type+i%2,type,owner:'a'}));
+        placeNodes(d);return d.layout;
+    };
+    assert.deepEqual(robot(),{a:[408,96],b:[720,96],c:[1032,96],outtake0:[1344,120],outtake1:[1344,408],intake0:[48,120],intake1:[48,408]});
+    const crowded=sampleRobot();
+    for(let i=0;i<150;i++)crowded.surfaces.push({...crowded.surfaces[i%2],id:'extra'+i});
+    placeNodes(crowded);
+    const spots=Object.values(crowded.layout);
+    assert.equal(new Set(spots.map(String)).size,155);assert.ok(spots.flat().every(n=>Math.abs(n)<9999));
+    const moved=robot({a:48,b:1200});
+    assert.deepEqual([moved.a,moved.b],[[48,96],[1200,96]],'cards that already have a place stay there');
+    assert.equal(moved.intake0[0],-312);
+    assert.equal(moved.outtake0[0],1512);
+    assert.deepEqual(robot({a:408,b:720,outtake0:1032}).c,[408,384],'a new subsystem stays left of the outtakes');
 });
 test('inventory shading fills upward by occupancy including empty, full and clamped bounds', () => {
     assert.equal(inventoryFraction(1, 3), 1 / 3);

@@ -33,12 +33,28 @@ export function routeGrid(start:Point,end:Point,obstacles:GraphRect[],occupied=n
     return [];
 }
 
+/** The way round for a connection that goes back to the left: between two rows when there is room, or over the top. */
+function wayBack(start:Point,end:Point,obstacles:GraphRect[],occupied:Map<string,number>,lane:number):Point[]{
+    const from=obstacles.find(r=>r.x+r.width===start[0]&&start[1]>=r.y&&start[1]<=r.y+r.height),to=obstacles.find(r=>r.x===end[0]&&end[1]>=r.y&&end[1]<=r.y+r.height);
+    const [upper,lower]=from&&to?(from.y<to.y?[from,to]:[to,from]):[],top=upper?upper.y+upper.height:0,gap=lower?lower.y-top:0,between=gap>=96;
+    const ideal=!between?snapGraph(Math.min(start[1],end[1],...obstacles.map(r=>r.y))-48-lane*72):snapGraph(top+(gap>=144?96-lane*48:48));
+    const rows=between?Array.from({length:Math.floor(gap/24)-1},(_,i)=>snapGraph(top)+24*(i+1)):Array.from({length:12},(_,i)=>ideal-24*i);
+    // Two pieces' lines nest inside each other instead of crossing.
+    const outer=between&&from===upper?1-lane:lane,inner=between?1-outer:lane;
+    const cost=(a:Point,b:Point)=>{let total=0;const steps=Math.max(Math.abs(b[0]-a[0]),Math.abs(b[1]-a[1]))/24;
+        for(let i=0;i<=steps;i++){const p:Point=[a[0]+Math.sign(b[0]-a[0])*24*i,a[1]+Math.sign(b[1]-a[1])*24*i];total+=(occupied.get(key(p))??0)*30+(obstacles.some(r=>inside(p,r,12))?1000:0);}return total;};
+    const side=(port:Point,y:number,out:1|-1,wanted:number)=>[0,1,2,3].map(n=>{const x=port[0]+out*24*(n+1);return {x,cost:cost([port[0]+out*24,port[1]],[x,port[1]])+cost([x,port[1]],[x,y])+24*Math.abs(n-wanted)};}).reduce((a,b)=>b.cost<a.cost?b:a);
+    const choices=rows.map(y=>{const right=side(start,y,1,outer),left=side(end,y,-1,inner),near=obstacles.some(r=>y>r.y-48&&y<r.y+r.height+48&&r.x<right.x&&r.x+r.width>left.x);
+        return {points:[[right.x,start[1]],[right.x,y],[left.x,y],[left.x,end[1]]] as Point[],cost:right.cost+left.cost+cost([right.x,y],[left.x,y])+Math.abs(y-ideal)+(near?200:0)};});
+    return choices.reduce((a,b)=>b.cost<a.cost?b:a).points;
+}
+
 export function orthogonalRoute(start:Point,end:Point,obstacles:GraphRect[],occupied=new Map<string,number>(),manual:Point[]=[],lane=0,labelWidth=96){
     const a:Point=[start[0]+24,start[1]],b:Point=[end[0]-24,end[1]];
     // Move saved waypoints out of nodes if a node has since been moved over them.
     const clear=(p:Point)=>!obstacles.some(r=>inside(p,r,12));
     const waypoints=manual.map(snapGraphPoint).filter(clear);
-    if(!waypoints.length&&end[0]<=start[0]){const top=snapGraph(Math.min(start[1],end[1],...obstacles.map(r=>r.y))-48-lane*72);waypoints.push([a[0],top],[b[0],top]);}
+    if(!waypoints.length&&end[0]<=start[0])waypoints.push(...wayBack(start,end,obstacles,occupied,lane).filter(clear));
     const stops=[a,...waypoints,b],points:Point[]=[start,a];
     for(let i=1;i<stops.length;i++){
         const path=routeGrid(stops[i-1],stops[i],obstacles,occupied);

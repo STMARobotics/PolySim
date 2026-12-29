@@ -19,11 +19,13 @@ import {OtherRobots,ALLIANCE_COLORS} from './other-robots';
 import type {Entrant} from '../contracts/match';
 import {RAPIER,startPose} from '../simulation/runtime';
 import {OuttakePreview} from '../simulation/outtake-preview';
-import {Guides} from './guides';
+import {crossSection,GhostPlane,Guides,guidesFor} from './guides';
 import {pieceGeometry} from './piece-geometry';
 import {instancedBoxes} from './instanced-boxes';
 import {orientation} from '../contracts/geometry';
 
+/** The colors of the arrows that move a subsystem. */
+const ARROWS={X:0xf34855,Y:0xffd135,Z:0x368cff};
 export class Viewport {
     scene = new THREE.Scene();
     renderer: THREE.WebGLRenderer;
@@ -63,6 +65,7 @@ export class Viewport {
     livePose?:(now:number)=>{x:number;y:number;yaw:number}|undefined;
     private document?: RobotDocument;
     private guides = new Guides();
+    private ghostPlane = new GhostPlane();
     private showGuides = false;
     private preview?: OuttakePreview;
     private previewing = '';
@@ -129,11 +132,11 @@ export class Viewport {
         this.transform = new TransformControls(this.camera, this.renderer.domElement);
         this.transform.setSpace('local');
         this.transform.setSize(.85);
-        this.transform.setColors(0xf34855,0xffd135,0x368cff,0xffffff);
+        this.transform.setColors(ARROWS.X,ARROWS.Y,ARROWS.Z,0xffffff);
         this.transform.setTranslationSnap(.0127);
         this.transform.setScaleSnap(null);
         this.scene.add(this.transform.getHelper());
-        this.transform.addEventListener('dragging-changed', event => { this.controls.enabled = !event.value && !this.drawing && !this.driver; });
+        this.transform.addEventListener('dragging-changed', event => { this.controls.enabled = !event.value && !this.drawing && !this.driver; this.drawGhostPlane(); });
         this.transform.addEventListener('mouseDown', () => {
             this.transformGesture = true;
             const block = this.document?.subsystems.find(s => s.id === this.transform.object?.userData.id) ?? this.document?.field?.scoringElements.find(s=>s.id===this.transform.object?.userData.id) ?? this.document?.field?.sources.map(s=>({...s,size:[.12,.12,.12] as Vec3})).find(s=>s.id===this.transform.object?.userData.id);
@@ -146,6 +149,7 @@ export class Viewport {
                 const size=resizedDimensions(start.size,object.scale.toArray() as Vec3,object.userData.field?12:3);
                 object.scale.set(size[0]/start.size[0],size[1]/start.size[1],size[2]/start.size[2]);
             } else if(this.transform.getMode()==='translate')object.position.set(...(object.userData.field ? object.position.toArray().map(v=>snapMetres(v,-50,50)) as Vec3 : snapPosition(object.position.toArray() as Vec3)));
+            this.drawGhostPlane();
         });
         this.transform.addEventListener('mouseUp', () => {
             const object = this.transform.object, start = this.transformStart;
@@ -178,7 +182,7 @@ export class Viewport {
         this.makeField();
         document.fonts.load('40px "Mona Sans"').then(() => { for (const label of this.textLabels)
             this.paintLabel(label); }).catch(() => { });
-        this.robot.add(this.blocks, this.guides);
+        this.robot.add(this.blocks, this.guides, this.ghostPlane);
         this.scene.add(this.robot, this.balls);
         this.resizeObserver = new ResizeObserver(() => this.resize());
         this.resizeObserver.observe(host);
@@ -309,6 +313,14 @@ export class Viewport {
     }
     setGuides(on: boolean) { this.showGuides = on; this.drawGuides(); }
     private drawGuides() { this.guides.show(this.showGuides && !this.driver && !this.fieldEditing ? this.document : undefined); }
+    /** With Guides on, moving a subsystem along one arrow shows the plane its center is on. */
+    private drawGhostPlane() {
+        const {object,axis,dragging}=this.transform,color=ARROWS[axis as keyof typeof ARROWS] as number|undefined;
+        this.ghostPlane.visible=false;
+        if(!this.showGuides||this.fieldEditing||!dragging||!object||!this.document||color===undefined||this.transform.getMode()!=='translate')return;
+        const normal=new THREE.Vector3().setComponent('XYZ'.indexOf(axis!),1).applyQuaternion(object.quaternion);
+        this.ghostPlane.show(crossSection(guidesFor(this.document),object.position.toArray(),normal.toArray()),color);
+    }
     /** Fires one outtake of the parked robot until called again without one. */
     simulateOuttake(id = '') {
         if (id === this.previewing) return;
@@ -373,6 +385,7 @@ export class Viewport {
     setDocument(d: RobotDocument, selected: string) {
         this.highlightActionFace();
         this.transform.detach();
+        this.ghostPlane.visible=false;
         this.document = d;this.makeField();this.frameGeometry=undefined;this.arcKey='';
         this.selected = selected;
         this.preview?.setRobot(d);this.drawGuides();
@@ -505,13 +518,13 @@ export class Viewport {
         this.faceGlow.plates.forEach((plate,i)=>{(plate.material as THREE.Material).opacity=strength*[.9,.4,.22][i];});
     }
     /** Moves the camera beside any panel to show the robot with room to build in front, or the whole dotted line of one of its outtakes. */
-    look(path?:string) {
+    look(path?:string,withGuides=false) {
         if(this.driver||!this.document||!(this.camera instanceof THREE.PerspectiveCamera))return;
         this.orbitAnchor=undefined;
         const points=path&&this.pathPoints(path)||[],{length,width}=this.document.basics;
         const box=new THREE.Box3().setFromPoints(points);
         for(const x of [-length/2,length/2+.3])for(const y of [-width/2,width/2])for(const z of [0,.8])box.expandByPoint(new THREE.Vector3(x,y,z).add(this.robot.position));
-        if(!points.length&&this.guides.children.length)box.union(new THREE.Box3().setFromObject(this.guides));
+        if(withGuides&&this.guides.children.length)box.union(new THREE.Box3().setFromObject(this.guides));
         const ball=box.getBoundingSphere(new THREE.Sphere()),view=this.renderer.domElement.getBoundingClientRect(),panel=this.panel?.();
         // Beside the inspector the panel can be at any height, so the robot goes left of it when there is room.
         const free=openArea(view,panel&&!points.length&&panel.left-view.left>=240?{...panel,top:view.top}:panel,[1,1]);
@@ -565,10 +578,10 @@ export class Viewport {
     reveal() {
         const robot=this.robotOnPage();if(!robot)return;
         const view=this.renderer.domElement.getBoundingClientRect(),x=robot.x+robot.w/2,y=robot.y+robot.h/2;
-        if(!(x>view.left&&x<view.right&&y>view.top&&y<view.bottom))this.look();
+        if(!(x>view.left&&x<view.right&&y>view.top&&y<view.bottom))this.look(undefined,true);
     }
-    /** The part of the page the robot covers after the camera stops gliding. */
-    robotOnPage() {
+    /** The part of the page the robot, and any guides around it, covers after the camera stops gliding. */
+    robotOnPage(withGuides=false) {
         if(!this.document||this.driver)return;
         const camera=this.restingCamera;
         const {length,width,height}=this.document.basics,rect=this.renderer.domElement.getBoundingClientRect(),corners:THREE.Vector3[]=[],signs=[-.5,.5];
@@ -577,6 +590,7 @@ export class Viewport {
             corners.push(this.robot.localToWorld(new THREE.Vector3(x*length,y*width,(z+.5)*height)));
             for(const mesh of this.meshes.values()){const base=mesh.userData.baseSize as Vec3;corners.push(mesh.localToWorld(new THREE.Vector3(x*base[0],y*base[1],z*base[2])));}
         }
+        if(withGuides&&this.guides.children.length){const {min,max}=new THREE.Box3().setFromObject(this.guides);for(const x of [min.x,max.x])for(const y of [min.y,max.y])for(const z of [min.z,max.z])corners.push(new THREE.Vector3(x,y,z));}
         const box=new THREE.Box2().setFromPoints(corners.map(p=>p.project(camera)).filter(p=>p.z<1).map(p=>new THREE.Vector2(rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2)));
         return {x:box.min.x,y:box.min.y,w:box.max.x-box.min.x,h:box.max.y-box.min.y};
     }
