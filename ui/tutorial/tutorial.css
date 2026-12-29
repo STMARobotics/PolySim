@@ -1,0 +1,43 @@
+/* The panel is as tall as its text. tutorial.ts puts it beside what each step is about. */
+#tutorial .tut-panel{--ink:#10203c;position:fixed;z-index:60;left:10px;top:10px;width:400px;max-height:calc(100vh - 20px);transition:left .25s,top .25s;display:flex;flex-direction:column;background:#fff;color:var(--ink);border:2px solid #ffe044;border-radius:8px;box-shadow:0 0 0 1px #0a1426,0 14px 44px #000b;overflow:hidden}
+#tutorial header{display:flex;align-items:center;gap:14px;flex:none;height:36px;padding:0 6px 0 16px;background:#ffe044}
+#tutorial .tut-chapter{font-size:15px;font-weight:750;white-space:nowrap}
+#tutorial .tut-progress{flex:1;height:6px;border-radius:3px;background:#10203c2e;overflow:hidden}
+#tutorial .tut-progress i{display:block;height:100%;border-radius:3px;background:var(--ink);transition:width .25s}
+#tutorial .tut-text{flex:0 1 auto;min-height:0;overflow:auto;padding:12px 16px 6px;font-size:16px;font-weight:500;line-height:1.42;letter-spacing:0}
+#tutorial .tut-text b{font-weight:750;line-height:inherit;letter-spacing:0}
+#tutorial .tut-text small{font-size:14px;line-height:1.4;color:#40516f}
+#tutorial kbd{display:inline-block;min-width:22px;padding:0 5px;border:1px solid #8493ad;border-bottom-width:2px;border-radius:4px;background:#eef3fc;color:var(--ink);text-align:center;font-size:.88em;font-weight:700;line-height:1.35}
+#tutorial footer{display:flex;align-items:center;gap:8px;flex:none;padding:6px 12px 10px}
+#tutorial .tut-checks{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 12px;flex:1;min-width:0}
+#tutorial .tut-checks label{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;line-height:1.2;letter-spacing:0}
+#tutorial .tut-checks input{appearance:none;flex:none;width:18px;height:18px;min-height:0;margin:0;padding:0;border:2px solid #5a6b8a;border-radius:4px;background:#fff;opacity:1}
+#tutorial .tut-checks input:checked{border-color:#17813f;background:#17813f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M2.5 7.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.4'/%3E%3C/svg%3E") center/14px no-repeat}
+#tutorial .tut-hint{flex:none;margin:0;padding:4px 16px 5px;font-size:14px;font-weight:700;line-height:1.25;letter-spacing:0;color:#a3142b}
+#tutorial .tut-hint:empty{display:none}
+#tutorial button{flex:none;min-height:36px;padding:6px 12px;border:1px solid transparent;border-radius:5px;background:none;color:var(--ink);font-size:15px;font-weight:700}
+#tutorial button:hover{background:#10203c1f}
+#tutorial button[hidden]{display:none}
+#tutorial header button{min-height:28px;padding:3px 10px;font-size:14px}
+#tutorial [data-tut=next]{min-width:92px;margin-left:auto;padding:6px 18px;background:#1758b1;color:#fff}
+#tutorial [data-tut=next]:hover{background:#0f468f}
+#tutorial [data-tut=next]:disabled{background:#cfd6e2;color:#66748c;opacity:1;cursor:not-allowed}
+.tut-mouse{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:7px 0 4px}
+#tutorial .tut-mouse>span{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-content:center;font-size:13px;line-height:1.25}
+#tutorial .tut-mouse b{font-size:15px;line-height:1.3}
+.tut-mouse svg{grid-row:1/3;width:24px;height:34px}
+.tut-mouse rect{fill:none;stroke:#10203c;stroke-width:2}.tut-mouse path{fill:#d5263d}
+
+.tut-marks{position:fixed;z-index:59;inset:0;width:100%;height:100%;pointer-events:none}
+.tut-shade{fill:#040a16;opacity:.5}
+.tut-cut{fill:#000}
+.tut-rings rect{fill:none;stroke:#ffe044;stroke-width:3;filter:drop-shadow(0 0 5px #ffe044)}
+.tut-rings polyline{fill:none;stroke:#ffe044;stroke-width:5;stroke-linecap:round;opacity:.75;filter:drop-shadow(0 0 6px #ffe044)}
+.tut-rings{animation:tut-pulse 1.5s ease-in-out infinite}
+@keyframes tut-pulse{50%{opacity:.55}}
+.tut-drag path{fill:none;stroke:#ffe044;stroke-width:3;stroke-dasharray:3 9;stroke-linecap:round}.tut-drag circle{fill:#ffe044;stroke:#0a1426;stroke-width:3}
+@media(prefers-reduced-motion:reduce){.tut-rings{animation:none}#tutorial .tut-panel,#tutorial .tut-progress i{transition:none}}
+
+/* Messages stay readable over the panel. */
+body.tutorial-on #toast{z-index:61}
+body.tutorial-on #inspector *,body.tutorial-on .robot-structure *{scroll-margin:7px}

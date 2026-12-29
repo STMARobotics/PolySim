@@ -8,6 +8,7 @@ export function stateName(value:string) {
     const base=value.trim().replace(/(?:\s+state)+$/i,'').trim();
     return `${(!base || /^state$/i.test(base) ? 'Untitled' : base).slice(0,94).trimEnd()} State`;
 }
+export const newSubsystem=():Subsystem=>({id:id(),name:'New subsystem',position:[0,0,.5],size:[.35,.35,.35],yaw:0,capacity:1,solid:true});
 export function ensureStates(d:RobotDocument) {
     const types=pieceTypesFor(d);
     for(const sub of d.subsystems) {

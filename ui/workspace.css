@@ -1,5 +1,10 @@
 @font-face{font-family:"Mona Sans";src:url("/fonts/MonaSans.woff2") format("woff2");font-weight:200 900;font-style:normal;font-display:swap}
 @font-face{font-family:Geo;src:url('/fonts/Geo-Regular.ttf') format('truetype');font-weight:400;font-style:normal;font-display:swap}
+/* The inspector's width, which the tutorial also lines up with. */
+:root{--inspector:354px}
+@media(min-width:1600px){:root{--inspector:380px}}
+@media(max-width:900px){:root{--inspector:290px}}
+@media(max-width:620px){:root{--inspector:250px}}
 :root{--bg:#090e1b;--panel:#111b2d;--border:#293b59;--muted:#9aaac3;--gold:#ffd135;--green:#5c9eff;--red:#ff4b5c;font-family:"Mona Sans",sans-serif;font-size:13px;line-height:1.08;color:#e6edff;background:var(--bg)}
 html,body{height:100%;overflow:hidden;background:var(--bg)}
 body,button,input,select,textarea,kbd,code,pre,#app *{font-family:"Mona Sans",sans-serif!important;text-transform:none;font-weight:500;line-height:1.15;letter-spacing:.025em}
@@ -31,7 +36,7 @@ button:hover{background:#203455}
 .workspace-nav #tab-drive[aria-selected=true]{border-bottom-color:#ff4b5c;color:#ff7180}
 .workspace{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;flex:1;gap:0;background:#0a1120}
 .workspace>.stage,.workspace>.inspector,.workspace>.graph-panel{display:none;grid-area:auto;min-height:0;min-width:0}
-.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) 354px}
+.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}
 .workspace[data-view=edit]>.stage{display:flex;grid-area:1/1}
 .workspace[data-view=edit]>.inspector{display:flex;grid-area:1/2}
 .workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}
@@ -174,9 +179,9 @@ th{background:#183150;color:#84b4f3}
 .issue p{font-size:13px;line-height:1.16;margin-top:4px}.issue strong{font-size:13px}
 #toast{font-size:13px;line-height:1.1;padding:9px 14px;border-radius:2px;background:#183154;border-color:#4382d1;bottom:37px}
 ::-webkit-scrollbar-track{background:#0e192c}::-webkit-scrollbar-thumb{background:#2c4f7d;border-radius:2px}
-@media(min-width:1600px){.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) 380px}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:900px){.compact-header{gap:9px;padding:0 9px}.compact-header h1{max-width:19vw;font-size:13px}.compact-header .save-status{display:none}.compact-header .project-actions{gap:4px}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{padding:4px 7px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) 290px}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.graph-toolbar .selection-name{display:none}.graph-actions .text-button{font-size:13px;padding:3px 6px}.selection-name{font-size:13px}.inspector-section{padding:8px 10px}}
-@media(max-width:620px){.compact-header h1{display:none}.compact-header .brand{font-size:21px;gap:5px}.compact-header .brand-mark{width:22px;height:24px}.compact-header .icon-button{display:none}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{font-size:13px;padding:4px 6px}.workspace-nav{padding:0 8px;height:33px}.workspace-nav button{flex:1;min-width:0;padding:0 10px;font-size:14px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) 250px}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.viewport-toolbar,.graph-toolbar{padding:0 8px;gap:6px}.viewport-toolbar .selection-name{display:none}.viewport-toolbar #properties-show{margin-left:auto}.runtime-hud{gap:14px;padding:6px 9px;right:8px;top:8px}.runtime-hud strong{font-size:21px}.runtime-hud small{font-size:13px}.drivebar{gap:7px;padding:0 8px}.drive-keys kbd{font-size:13px;padding:3px}.action-control{font-size:13px;padding:3px}.robot-tools{gap:3px;padding:5px 7px}.panel-title{padding:0 9px}.panel-title .text-button{font-size:13px;padding:3px 4px}.station-tools{font-size:13px}.station-tools button{width:28px}}
+@media(min-width:1600px){.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){.compact-header{gap:9px;padding:0 9px}.compact-header h1{max-width:19vw;font-size:13px}.compact-header .save-status{display:none}.compact-header .project-actions{gap:4px}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{padding:4px 7px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.graph-toolbar .selection-name{display:none}.graph-actions .text-button{font-size:13px;padding:3px 6px}.selection-name{font-size:13px}.inspector-section{padding:8px 10px}}
+@media(max-width:620px){.compact-header h1{display:none}.compact-header .brand{font-size:21px;gap:5px}.compact-header .brand-mark{width:22px;height:24px}.compact-header .icon-button{display:none}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{font-size:13px;padding:4px 6px}.workspace-nav{padding:0 8px;height:33px}.workspace-nav button{flex:1;min-width:0;padding:0 10px;font-size:14px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.viewport-toolbar,.graph-toolbar{padding:0 8px;gap:6px}.viewport-toolbar .selection-name{display:none}.viewport-toolbar #properties-show{margin-left:auto}.runtime-hud{gap:14px;padding:6px 9px;right:8px;top:8px}.runtime-hud strong{font-size:21px}.runtime-hud small{font-size:13px}.drivebar{gap:7px;padding:0 8px}.drive-keys kbd{font-size:13px;padding:3px}.action-control{font-size:13px;padding:3px}.robot-tools{gap:3px;padding:5px 7px}.panel-title{padding:0 9px}.panel-title .text-button{font-size:13px;padding:3px 4px}.station-tools{font-size:13px}.station-tools button{width:28px}}
 
 /* Primary colors define every workspace surface, with pale inputs for legibility. */
 :root{--bg:#08295e;--panel:#103d80;--border:#3776c2;--muted:#b8d3ff;--gold:#ffe044;--red:#df263b;color:#fff;font-size:13px;background:#08295e}
@@ -289,15 +294,15 @@ input,select,.field input,.field select,.inspector-section input,.inspector-sect
 .graph-edge rect{fill:#122843;stroke:#42638d}.graph-edge text{fill:#ffdc57}
 .drivebar,.statusbar{background:#111f37;border-color:#325d94}.runtime-hud{background:#122640ed;border-color:#3c679d;border-top:3px solid #df263b}
 .action-control kbd,.drive-keys kbd{background:#203958;border-color:#7083a7;color:#ffe044}
-.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) 354px}
+.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) var(--inspector)}
 .workspace[data-view=graph]>.graph-panel{display:flex;grid-area:1/1}
 .workspace[data-view=graph]>.inspector{display:flex;grid-area:1/2}
 .workspace[data-view=graph][data-properties=hidden],.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}
 .workspace[data-view=graph][data-properties=hidden]>.inspector{display:none}
 .graph-toolbar .inspector-show{margin-left:7px}
-@media(min-width:1600px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) 380px}}
-@media(max-width:900px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) 290px}.workspace-nav h1{max-width:45vw;font-size:20px}}
-@media(max-width:620px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) 250px}.workspace-nav h1{max-width:28vw;margin-right:4px;font-size:18px}.workspace-nav button{min-width:58px;padding:0 7px;flex:none}#app .workspace-nav button{font-size:21px}}
+@media(min-width:1600px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) var(--inspector)}}
+@media(max-width:900px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace-nav h1{max-width:45vw;font-size:20px}}
+@media(max-width:620px){.workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace-nav h1{max-width:28vw;margin-right:4px;font-size:18px}.workspace-nav button{min-width:58px;padding:0 7px;flex:none}#app .workspace-nav button{font-size:21px}}
 
 .node-name{font-size:15px}.node-kind{font-size:13px}.node-info{font-size:13px}
 

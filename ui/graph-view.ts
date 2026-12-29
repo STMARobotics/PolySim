@@ -3,6 +3,7 @@ import { nodeName, validConnection, surfaceForEdge, type RobotDocument } from '.
 import { ANY_STATE } from '../contracts/states';
 import { TRIGGER_OPTIONS, transitionInputLabel } from '../contracts/triggers';
 import {pieceTypesFor} from '../seasons/registry';
+import { openArea, type Box } from './open-area';
 import { graphNode, nodePosition, transitionCurve, GraphRoutes, nodePorts } from './graph-model';
 import type { Snapshot } from '../simulation/protocol';
 export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -10,7 +11,7 @@ const directionArrows=(points:Point[])=>routeSegments(points).map(({center,angle
 export class GraphView {
     private document?: RobotDocument;
     private selected = '';
-    private routeBounds:Point[]=[];
+    private routeBounds:{ends:[string,string];points:Point[]}[]=[];
     private routes=new GraphRoutes();
     private snapshot?: Snapshot;
     private dragging = false;
@@ -23,6 +24,10 @@ export class GraphView {
     private pendingType='';
     private editing = true;
     nodeTypeLabel='Subsystem';
+    /** A bottom-right corner to keep free, so the graph fits beside it. */
+    panel?:()=>Box|undefined;
+    /** The only nodes to fit, when just part of the graph matters. */
+    near?:()=>readonly string[];
     defaultStateId='';
     constructor(private host: HTMLElement, private select: (id: string) => void, private move: (id: string, p: [
         number,
@@ -52,13 +57,16 @@ export class GraphView {
     }
     fit() {
         if (!this.document || this.host.clientWidth < 80 || this.host.clientHeight < 80) return;
-        const ids = [...this.document.subsystems, ...this.document.surfaces].map(n => n.id);
+        const all = [...this.document.subsystems, ...this.document.surfaces].map(n => n.id), near = this.near?.().filter(id => all.includes(id)) ?? [];
+        const ids = near.length ? near : all;
         if (!ids.length) { this.zoom = 1; this.offset = [0, 0]; this.render(); return; }
         const nodes = ids.map(id => ({p: this.position(id), ...graphNode(this.document!, id)}));
-        const minX = Math.min(...nodes.map(n => n.p[0]),...this.routeBounds.map(p=>p[0])) - 48, maxX = Math.max(...nodes.map(n => n.p[0] + n.width),...this.routeBounds.map(p=>p[0])) + 48;
-        const minY = Math.min(...nodes.map(n => n.p[1]),...this.routeBounds.map(p=>p[1])) - 48, maxY = Math.max(...nodes.map(n => n.p[1] + n.height),...this.routeBounds.map(p=>p[1])) + 48;
-        this.zoom = Math.min(1.2, (this.host.clientWidth - 48) / (maxX - minX), (this.host.clientHeight - 48) / (maxY - minY));
-        this.offset = [(this.host.clientWidth - (maxX - minX) * this.zoom) / 2 - minX * this.zoom, (this.host.clientHeight - (maxY - minY) * this.zoom) / 2 - minY * this.zoom];
+        const routes = this.routeBounds.filter(r => r.ends.every(id => ids.includes(id))).flatMap(r => r.points);
+        const minX = Math.min(...nodes.map(n => n.p[0]),...routes.map(p=>p[0])) - 48, maxX = Math.max(...nodes.map(n => n.p[0] + n.width),...routes.map(p=>p[0])) + 48;
+        const minY = Math.min(...nodes.map(n => n.p[1]),...routes.map(p=>p[1])) - 48, maxY = Math.max(...nodes.map(n => n.p[1] + n.height),...routes.map(p=>p[1])) + 48;
+        const {width,height} = openArea(this.host.getBoundingClientRect(), this.panel?.(), [maxX - minX, maxY - minY]);
+        this.zoom = Math.min(1.2, (width - 48) / (maxX - minX), (height - 48) / (maxY - minY));
+        this.offset = [(width - (maxX - minX) * this.zoom) / 2 - minX * this.zoom, (height - (maxY - minY) * this.zoom) / 2 - minY * this.zoom];
         this.render();
     }
     focus(id: string) {
@@ -158,7 +166,7 @@ export class GraphView {
         const edges = d.edges.map(e => {
             const width = Math.ceil(Math.max(96,transitionInputLabel(e).length*7+24)/GRAPH_GRID)*GRAPH_GRID;
             const curve=curves.get(e.id)!;
-            this.routeBounds.push(...curve.points,[curve.center[0]-width/2,curve.center[1]-24],[curve.center[0]+width/2,curve.center[1]+24]);
+            this.routeBounds.push({ends:[e.source,e.target],points:[...curve.points,[curve.center[0]-width/2,curve.center[1]-24],[curve.center[0]+width/2,curve.center[1]+24]]});
             const [cx, cy] = curve.center, path = curve.path;
             const flight = tokens.find(t => t.flight?.edge === e.id)?.flight, f = flight ? Math.min(1, (tick - flight.start) / (flight.end - flight.start)) : 0;
             const [x, y] = curve.point(f);

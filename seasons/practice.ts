@@ -5,7 +5,7 @@ export {practice} from './practice-field';
 export function sampleRobot(): RobotDocument {
     return syncSurfaceLinks({
         schemaVersion: 1, id: crypto.randomUUID(), name: 'Atlas · collector prototype', seasonId: practice.id, revision: 1,
-        basics: { length:.762, width:.762, height:.127, mass:52, ...drivetrain('R1',.762,.762) },
+        basics: { length:.762, width:.762, height:.127, mass:115*.45359237, ...drivetrain('R1',.762,.762) },
         subsystems: [
             { id: 'collector', name: 'Collector', position: [0.51, 0, 0.18], size: [0.32, 0.7, 0.32], yaw: 0, capacity: 1, solid: true },
             { id: 'hopper', name: 'Hopper', position: [0, 0, 0.45], size: [0.52, 0.58, 0.4], yaw: 0, capacity: 4, solid: true },

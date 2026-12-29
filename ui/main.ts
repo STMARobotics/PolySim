@@ -9,9 +9,10 @@ import {activeBinding,STATE_TRIGGER_OPTIONS,TRIGGER_OPTIONS} from '../contracts/
 import {TARGETING_OPTIONS,isTurretMode,DEFAULT_TARGETING_FREEDOM} from '../contracts/targeting';
 import {ActionBeam} from './action-beam';
 import {subsystemTree} from './tree-model';
-import {ANY_STATE,stateNodeName,ensureStates,syncDefaults,previewDocument,addState,duplicateSubsystem} from '../contracts/states';
+import {ANY_STATE,stateNodeName,ensureStates,syncDefaults,previewDocument,addState,duplicateSubsystem,newSubsystem} from '../contracts/states';
 import './style.css';
 import './workspace.css';
+import {Tutorial} from './tutorial/tutorial';
 import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, id, nodeName, parseDocument, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
 import { practice, sampleRobot } from '../seasons/practice';
 import type { Controls, FromWorker, Snapshot, ToWorker, InputFrame } from '../simulation/protocol';
@@ -246,6 +247,42 @@ const multiplayer = new Multiplayer($('#multiplayer'), {
     changed: () => { renderShell(); updateRuntime(); },
 });
 if (viewport) viewport.livePose = now => multiplayer.frame(now);
+const tutorial: Tutorial = new Tutorial({
+    get document() { return doc; },
+    get view() { return activeView; },
+    get graphMode() { return graphMode; },
+    get stateOwner() { return stateOwner; },
+    get inspector() { return propertiesVisible; },
+    get shared() { return cloudEnabled(); },
+    get unsaved() { return dirty ? esc(doc.name) : undefined; },
+    begin() {
+        librarySeason = 'reefscape-2025';
+        inspectorScope = 'robot';
+        void showLibrary();
+    },
+    show(place) {
+        if (place === 'library') { void showLibrary(); return; }
+        close();
+        if (place === 'travel' || place === 'states') graphMode = place;
+        setPropertiesVisible(true);
+        setWorkspaceView(place === 'travel' || place === 'states' ? 'graph' : place);
+    },
+    select,
+    isSelected: which => {
+        const owner = doc.subsystems.find(s => s.states!.some(t => t.id === which));
+        return owner ? selected === owner.id && openStates[owner.id] === which && !stateEdgeSelection : selected === which || stateEdgeSelection === which;
+    },
+    look: path => viewport?.look(path),
+    front: which => activeView === 'edit' ? viewport?.locate(which, '+X') : undefined,
+    glow: (which, strength) => viewport?.glowFace(which, '+X', strength),
+    robot: () => activeView === 'edit' ? viewport?.robotOnPage() : undefined,
+    path: (which, atRest) => activeView === 'edit' ? viewport?.pathOnPage(which, atRest) ?? [] : [],
+    toast,
+    fit: () => { if (activeView === 'graph') graph.fit(); },
+});
+graph.panel = () => tutorial.dock;
+graph.near = () => tutorial.near;
+if (viewport) viewport.panel = () => tutorial.dock;
 // The robot being driven, which in a match may not be the one open in the editor.
 const driven = () => multiplayer.me?.document ?? doc;
 function releaseControls() {
@@ -329,6 +366,18 @@ function simulationFailed(message: string) {
     setWorkspaceView('edit');
     render();
     toast(`Simulation unavailable: ${message || 'Unable to initialize physics.'}`);
+}
+/** Undo and redo keep the selection, or go to the subsystem of an action that is gone. */
+function stepTo(next: RobotDocument) {
+    const owner = doc.surfaces.find(s => s.id === selected)?.owner;
+    doc = next;
+    const ids = [...doc.subsystems, ...doc.surfaces, ...doc.edges].map(n => n.id);
+    selected = [selected, owner].find(id => id && ids.includes(id)) ?? doc.id;
+    if (stateEdgeSelection !== ANY_STATE && !doc.subsystems.some(s => s.stateTransitions?.some(e => e.id === stateEdgeSelection))) stateEdgeSelection = '';
+    simulationDirty = true;
+    dirty = true;
+    safeSaveDraft();
+    render();
 }
 function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevision(next.id) && !robotMetadata.has(next.id)) || robotMetadata.get(next.id)?.createdBy===signedInUser()?.sub, view: WorkspaceView = editable ? 'edit' : 'drive') {
     robotEditable=editable;
@@ -458,7 +507,7 @@ function renderShell() {
 function renderTree() {
     if(inspectorScope==='field'){$('#tree').innerHTML=fieldTree(doc,selected);return;}
     $('[data-select="robot"]').classList.toggle('selected', selected === doc.id);
-    $('#tree').innerHTML = subsystemTree(doc).map(({subsystem:sub,states})=>`<div class="tree-group">${selected===sub.id?`<div class="tree-row selected"><span class="cube-icon">◇</span><span class="selected-subsystem-name"></span><small>${sub.capacity}</small></div>`:`<button class="tree-row ${selected===sub.id?'selected':''}" data-select="${esc(sub.id)}"><span class="cube-icon">◇</span><span>${esc(sub.name)}</span><small>${sub.capacity}</small></button>`}${states.map(({state,actions})=>`<div class="tree-state-group"><button class="tree-state ${selected===sub.id&&openStates[sub.id]===state.id?'selected':''}" data-select="${esc(state.id)}" aria-label="${esc(sub.name+' / '+state.name)}"><span class="state-marker">${state.isDefault?'●':'◇'}</span><span>${esc(state.name)}</span></button>${actions.map(action=>`<button class="tree-surface tree-action ${selected===action.id?'selected':''}" data-select="${esc(action.id)}" aria-label="${esc(sub.name+' / '+state.name+' / '+action.name)}"><i class="swatch ${action.type}"></i><span>${esc(action.name)}</span></button>`).join('')}</div>`).join('')}</div>`).join('');
+    $('#tree').innerHTML = subsystemTree(doc).map(({subsystem:sub,states})=>`<div class="tree-group">${selected===sub.id?`<div class="tree-row selected"><span class="cube-icon">◇</span><span class="selected-subsystem-name"></span><small>${sub.capacity}</small></div>`:`<button class="tree-row ${selected===sub.id?'selected':''}" data-select="${esc(sub.id)}"><span class="cube-icon">◇</span><span class="subsystem-name">${esc(sub.name)}</span><small>${sub.capacity}</small></button>`}${states.map(({state,actions})=>`<div class="tree-state-group"><button class="tree-state ${selected===sub.id&&openStates[sub.id]===state.id?'selected':''}" data-select="${esc(state.id)}" aria-label="${esc(sub.name+' / '+state.name)}"><span class="state-marker">${state.isDefault?'●':'◇'}</span><span>${esc(state.name)}</span></button>${actions.map(action=>`<button class="tree-surface tree-action ${selected===action.id?'selected':''}" data-select="${esc(action.id)}" aria-label="${esc(sub.name+' / '+state.name+' / '+action.name)}"><i class="swatch ${action.type}"></i><span>${esc(action.name)}</span></button>`).join('')}</div>`).join('')}</div>`).join('');
 }
 const bindingField = (path: string, value: string) => `<label class="field"><span>Key</span><button type="button" aria-label="Key binding ${esc(bindingLabel(value))}" title="Click, then press a keyboard key or gamepad control" class="binding-capture ${capturingBinding?.id === selected && capturingBinding.path === path ? 'recording' : ''}" data-bind="${path}" ${mode !== 'edit' ? 'disabled' : ''}>${capturingBinding?.id === selected && capturingBinding.path === path ? 'Press a key or gamepad control…' : esc(bindingLabel(value))}</button></label>`;
 const field = (label: string, key: string, value: string | number, type = 'number', step = '0.01', help = '') => `<label class="field"><span>${label}</span><input data-field="${key}" type="${type}" value="${esc(typeof value === 'number' ? displayValue(key, value) : value)}" step="${propertyStep(key,step)}" ${key==='state.targetingFreedom'?'min="0" max="360"':inchProperty(key)?inchInputLimits(key):''} ${mode !== 'edit' ? 'disabled' : ''} />${help ? `<small>${help}</small>` : ''}</label>`;
@@ -496,6 +545,8 @@ function renderInspector() {
         const name=nameInput.value.trim();if(!name){toast('Subsystem name is required.');nameInput.value=contextSub!.name;return;}
         if(name!==contextSub!.name)commit(d=>{d.subsystems.find(s=>s.id===contextSub!.id)!.name=name;});
     });
+    // The first click selects the whole name, ready to type over. The next one places the cursor.
+    nameInput?.addEventListener('mousedown',event=>{if(event.button===0&&document.activeElement!==nameInput){event.preventDefault();nameInput.focus();nameInput.select();}});
     nameInput?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();nameInput.blur();}if(event.key==='Escape'){nameInput.value=contextSub!.name;nameInput.blur();}});
     let html = '';
     if (mode !== 'edit')
@@ -641,7 +692,7 @@ function updateRuntime() {
     $('#runtime-status').classList.toggle('warning-text', !!s?.blocked.length || !!s?.slow);
 }
 function showValidation() { const issues = validate(doc); modal(modalHead('Design check', 'Validation & model scope') + `<div class="modal-body"><div class="notice">Fix errors before driving. Model notes describe the limits of this offline prototype.</div><div class="issue-list">${issues.map(i => `<button class="issue ${i.level}" data-issue="${esc(i.object)}"><span>${i.level === 'error' ? '⚠' : 'ⓘ'}</span><div><strong>${i.level === 'error' ? 'Fix required' : 'Model note'}</strong><p>${esc(displayIssue(i.message))}</p></div></button>`).join('')}</div></div>`); }
-const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot library</h2><div class="library-header-actions">${button('import','Import','secondary','Import robot JSON')}${button('export','Export','secondary','Export current robot JSON')}${button('new','＋ New robot','primary')}${button('close','×','close-button','Close library')}</div></div>`;
+const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot library</h2><div class="library-header-actions">${button('import','Import','secondary','Import robot JSON')}${button('export','Export','secondary','Export current robot JSON')}${button('tutorial','Tutorial','secondary','Learn PolySim by building a robot step by step')}${button('new','＋ New robot','primary')}${button('close','×','close-button','Close library')}</div></div>`;
 const libraryToolbar=()=>`<div class="library-toolbar"><label class="field"><span>Season</span><select id="new-season" aria-label="Season">${seasons.map(s=>`<option value="${s.id}" ${s.id===librarySeason?'selected':''}>${esc(s.title)}</option>`).join('')}</select></label></div>`;
 const updatedLabel=(date:string)=>esc(new Date(date).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}));
 function libraryCard(r:{id:string;name:string;updated:string},creator:string,editable:boolean,preview:string) {
@@ -649,7 +700,7 @@ function libraryCard(r:{id:string;name:string;updated:string},creator:string,edi
 }
 function showLocalLibrary() {
     const robots=readRobots().filter(r=>r.document.seasonId===librarySeason);
-    modal(libraryHeader()+`<div class="modal-body">${libraryToolbar()}<div class="library-grid">${robots.map(r=>libraryCard({id:r.document.id,name:r.document.name,updated:r.updated},'You',true,robotPreview(r.document))).join('')}</div>${!robots.length?'<p class="library-empty">Create your first robot to get started.</p>':''}</div>`);
+    modal(libraryHeader()+`<div class="modal-body">${libraryToolbar()}<div class="library-grid">${robots.map(r=>libraryCard({id:r.document.id,name:r.document.name,updated:r.updated},'You',true,robotPreview(r.document))).join('')}</div>${!robots.length?'<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>':''}</div>`);
 }
 let cloudRows: RobotSummary[] = [], libraryCursor: string|undefined, libraryRequest=0;
 $<HTMLDialogElement>('#modal').addEventListener('close',()=>{libraryRequest++;$('#tab-library').setAttribute('aria-selected','false');document.querySelectorAll<HTMLElement>('[data-action^="workspace:"]').forEach(tab=>tab.setAttribute('aria-selected',String(tab.dataset.action==='workspace:'+activeView)));});
@@ -664,7 +715,7 @@ async function showLibrary(more = false) {
         cloudRows = more ? [...cloudRows, ...page.items] : page.items;
         libraryCursor = page.cursor;
         cloudRows.forEach(r=>robotMetadata.set(r.id,r));
-        modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length ? '<p class="library-empty">Create your first robot to get started.</p>' : ''}</div>`);
+        modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length ? '<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>' : ''}</div>`);
         await Promise.allSettled(cloudRows.map(async r=>{
             if(previewCache.get(r.id)?.revision===r.revision)return;
             let preview:string;
@@ -766,6 +817,11 @@ document.addEventListener('click', async e => {
     const selection = (e.target as Element).closest<HTMLElement>('[data-select]');
     if (selection) {
         select(selection.dataset.select === 'robot' ? doc.id : selection.dataset.select!);
+        if ((e.target as Element).closest('.subsystem-name') && mode === 'edit') {
+            const name = document.querySelector<HTMLInputElement>('.selected-subsystem-name input');
+            name?.focus();
+            name?.select();
+        }
         return;
     }
     const target = (e.target as Element).closest<HTMLButtonElement>('[data-action]');
@@ -774,6 +830,7 @@ document.addEventListener('click', async e => {
     const action = target.dataset.action!;
     if(action.startsWith('mp:')){await multiplayer.handle(action.slice(3));return;}
     if(multiplayer.playing&&action!=='close'){if(action!=='workspace:drive'&&action!=='drive:multiplayer')toast(multiplayer.session!.hosting?'End the match first.':'Leave the match first.');return;}
+    if(action==='tutorial'){tutorial.start();return;}
     if(action==='scope:field'&&!canEditField())return;
     if(action.startsWith('scope:')){inspectorScope=action==='scope:field'?'field':'robot';selected=doc.id;if(activeView!=='edit')setWorkspaceView('edit');render();return;}
     if(action.startsWith('field:') || action==='add'&&inspectorScope==='field'){
@@ -843,26 +900,16 @@ document.addEventListener('click', async e => {
     }
     if (action === 'undo' && robotEditable && undo.length) {
         redo.push(clone(doc));
-        doc = undo.pop()!;
-        simulationDirty = true;
-        selected = doc.id;
-        dirty = true;
-        safeSaveDraft();
-        render();
+        stepTo(undo.pop()!);
         return;
     }
     if (action === 'redo' && robotEditable && redo.length) {
         undo.push(clone(doc));
-        doc = redo.pop()!;
-        simulationDirty = true;
-        selected = doc.id;
-        dirty = true;
-        safeSaveDraft();
-        render();
+        stepTo(redo.pop()!);
         return;
     }
     if (action === 'add') {
-        commit(d => { const s = { id: id(), name: 'New subsystem', position: [0, 0, .5] as Vec3, size: [.35, .35, .35] as Vec3, yaw: 0, capacity: 1, solid: true }; d.subsystems.push(s); d.layout[s.id] = nextNodePosition(d); selected = s.id; });
+        commit(d => { const s = newSubsystem(); d.subsystems.push(s); d.layout[s.id] = nextNodePosition(d); selected = s.id; });
         requestAnimationFrame(() => graph.fit());
         return;
     }
@@ -926,7 +973,8 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action === 'new') {
-        const next=createSeasonRobot($<HTMLSelectElement>('#new-season')?.value ?? librarySeason);
+        // The tutorial scores coral, so its robot always plays REEFSCAPE.
+        const next=createSeasonRobot(tutorial.active ? 'reefscape-2025' : $<HTMLSelectElement>('#new-season')?.value ?? librarySeason);
         next.name = 'Untitled robot';
         next.revision = 0;
         next.subsystems = [];
@@ -1094,7 +1142,7 @@ function resumeDrive() {
         multiplayer.setVisible(true);
         return;
     }
-    if (pendingPlay || countdown.active || mode === 'running') return;
+    if (pendingPlay || countdown.active || mode === 'running' || $<HTMLDialogElement>('#modal').open) return;
     if(!simulationDirty&&matchFinished()){
         mode='paused';
         render();
@@ -1134,6 +1182,8 @@ function setWorkspaceView(view: WorkspaceView) {
     if (view === 'drive' && previous !== 'drive') resumeDrive();
     requestAnimationFrame(() => { if (view === 'graph') graph.fit(); });
 }
+// The library always opens first. Closing it shows the last robot.
+void showLibrary();
 setWorkspaceView(robotEditable?activeView:'drive');
 if(cloudEnabled() && !robotEditable){
     const draftId=doc.id;

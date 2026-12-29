@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { inventoryFraction, resizedDimensions } from './editor-model';
+import { openArea, type Box } from './open-area';
 import { stationCameraPosition, trackingFactor, trackRobot, robotExtent, FORWARD, type DriverView, configureEditOrbit, anchorOrbit, orbitPoint, type DriverStation } from './camera-model';
 import { FACES, type RobotDocument, type Face, type Vec3 } from '../contracts/model';
 import {seasonFor} from '../seasons/registry';
@@ -53,12 +54,16 @@ export class Viewport {
     private frameGeometry?:Snapshot['subsystems'];
     private seat?:Entrant;
     private others?:OtherRobots;
+    /** A bottom-right corner to keep free, so the camera frames things beside it. */
+    panel?:()=>Box|undefined;
+    private glide?:{start:number;from:THREE.Vector3;fromTarget:THREE.Vector3;to:THREE.Vector3;toTarget:THREE.Vector3};
     /** In a match on another computer, says each display frame where to draw this player's robot. */
     livePose?:(now:number)=>{x:number;y:number;yaw:number}|undefined;
     private document?: RobotDocument;
     private selected = '';
     private actionHighlight?:THREE.Mesh;
     private actionHighlightKey='';
+    private faceGlow?:{owner:THREE.Mesh;plates:THREE.Mesh[]};
     private assigningAction=false;
     private resizeObserver: ResizeObserver;
     private drawStart?: THREE.Vector3;
@@ -173,9 +178,9 @@ export class Viewport {
         canvas.addEventListener('contextmenu', e => {
             e.preventDefault();
         });
-        canvas.addEventListener('wheel',()=>{this.orbitAnchor=undefined;},{capture:true,passive:true});
+        canvas.addEventListener('wheel',()=>{this.orbitAnchor=this.glide=undefined;},{capture:true,passive:true});
         canvas.addEventListener('pointerdown', e => {
-            this.orbitAnchor=undefined;
+            this.orbitAnchor=this.glide=undefined;
             if(this.editing && !this.driver && this.controls.enabled && e.button===2 && !e.ctrlKey && !e.metaKey && !e.shiftKey){
                 this.camera.updateMatrixWorld();
                 this.coords(e);
@@ -239,6 +244,11 @@ export class Viewport {
                 this.aimDriver(alpha);
             }
             else {
+                if (this.glide) {
+                    const {start,from,fromTarget,to,toTarget}=this.glide,t=Math.max(0,Math.min(1,(now-start)/600)),ease=t*t*(3-2*t);
+                    this.camera.position.lerpVectors(from,to,ease);this.controls.target.lerpVectors(fromTarget,toTarget,ease);
+                    if(t===1)this.glide=undefined;
+                }
                 this.controls.update();
             }
             const renderStart = performance.now();
@@ -445,9 +455,106 @@ export class Viewport {
         this.actionHighlightKey=key;
         if(this.actionHighlight){this.actionHighlight.removeFromParent();this.actionHighlight.geometry.dispose();(this.actionHighlight.material as THREE.Material).dispose();this.actionHighlight=undefined;}
         if(!target)return;const mesh=(this.fieldEditing?this.fieldMeshes:this.meshes).get(target.owner);if(!mesh)return;
-        const base=mesh.userData.baseSize as Vec3,axis=target.face.endsWith('X')?0:target.face.endsWith('Y')?1:2,sign=target.face[0]==='+'?1:-1;
-        const highlight=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xffdc45,transparent:true,opacity:.6,depthWrite:false}));
-        highlight.scale.set(...base);highlight.scale.setComponent(axis,.004);highlight.position.setComponent(axis,sign*(base[axis]/2+.003));mesh.add(highlight);this.actionHighlight=highlight;
+        this.actionHighlight=this.facePlate(mesh,target.face,.6);
+    }
+    /** A yellow plate over one face of a subsystem, or a little larger to look like a halo. */
+    private facePlate(mesh:THREE.Mesh,face:Face,opacity:number,grow=1) {
+        const base=mesh.userData.baseSize as Vec3,axis='XYZ'.indexOf(face[1]),sign=face[0]==='+'?1:-1;
+        const plate=new THREE.Mesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({color:0xffdc45,transparent:true,opacity,depthWrite:false}));
+        plate.scale.set(...base).multiplyScalar(grow);plate.scale.setComponent(axis,.004);plate.position.setComponent(axis,sign*(base[axis]/2+.003));mesh.add(plate);
+        return plate;
+    }
+    /** Makes a face glow yellow, from 0 for not at all to 1. */
+    glowFace(id:string,face:Face,strength:number) {
+        const mesh=this.meshes.get(id);
+        if(this.faceGlow&&(!strength||this.faceGlow.owner!==mesh)) {
+            for(const plate of this.faceGlow.plates){plate.removeFromParent();plate.geometry.dispose();(plate.material as THREE.Material).dispose();}
+            this.faceGlow=undefined;
+        }
+        if(!strength||!mesh)return;
+        this.faceGlow??={owner:mesh,plates:[1,1.14,1.3].map(grow=>this.facePlate(mesh,face,0,grow))};
+        this.faceGlow.plates.forEach((plate,i)=>{(plate.material as THREE.Material).opacity=strength*[.9,.4,.22][i];});
+    }
+    /** Moves the camera beside any panel to show the robot with room to build in front, or the whole dotted line of one of its outtakes. */
+    look(path?:string) {
+        if(this.driver||!this.document||!(this.camera instanceof THREE.PerspectiveCamera))return;
+        this.orbitAnchor=undefined;
+        const points=path&&this.pathPoints(path)||[],{length,width}=this.document.basics;
+        const box=new THREE.Box3().setFromPoints(points);
+        for(const x of [-length/2,length/2+.3])for(const y of [-width/2,width/2])for(const z of [0,.8])box.expandByPoint(new THREE.Vector3(x,y,z).add(this.robot.position));
+        const ball=box.getBoundingSphere(new THREE.Sphere()),view=this.renderer.domElement.getBoundingClientRect(),panel=this.panel?.();
+        // Beside the inspector the panel can be at any height, so the robot goes left of it when there is room.
+        const free=openArea(view,panel&&!points.length&&panel.left-view.left>=240?{...panel,top:view.top}:panel,[1,1]);
+        if(!view.width||!view.height)return;
+        // Far enough back to fit the free part of the view.
+        const tall=Math.tan(THREE.MathUtils.degToRad(this.camera.fov/2)),distance=Math.max(1.2,ball.radius/tall/(Math.min(free.width,free.height)/view.height));
+        const from=(back:THREE.Vector3)=>{
+            const right=new THREE.Vector3(0,0,1).cross(back).normalize(),up=back.clone().cross(right);
+            const target=ball.center.clone().addScaledVector(right,(view.width-free.width)/view.height*tall*distance).addScaledVector(up,-(view.height-free.height)/view.height*tall*distance);
+            return {target,to:target.clone().addScaledVector(back,distance)};
+        };
+        // Side on for a dotted line. The robot is seen from the front right, or further around when the field is in the way.
+        const angle=(around:number,above:number)=>new THREE.Vector3(Math.cos(above)*Math.cos(around),Math.cos(above)*Math.sin(around),Math.sin(above));
+        let best=from(new THREE.Vector3(.3,-1,.3).normalize());
+        if(!points.length) {
+            let least=Infinity;
+            for(const above of [.43,.7])for(const around of [-.72,-.95,-1.2,.72,.95,1.2]) {
+                const next=from(angle(around,above)),hidden=this.hidden(next.to,box);
+                if(hidden<least){least=hidden;best=next;}
+            }
+        }
+        const {target,to}=best,still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+        this.glide={start:performance.now()-(still?1e4:0),from:this.camera.position.clone(),fromTarget:this.controls.target.clone(),to,toTarget:target};
+    }
+    /** How many points of a box the field hides from a camera there. */
+    private hidden(camera:THREE.Vector3,box:THREE.Box3) {
+        const ray=new THREE.Raycaster(),middle=box.getCenter(new THREE.Vector3());ray.params.Line.threshold=0;
+        return [0,1,2,3,4,5,6,7].filter(i=>{
+            const point=new THREE.Vector3(i&1?box.max.x:box.min.x,i&2?box.max.y:box.min.y,i&4?box.max.z:box.min.z).lerp(middle,.25),way=point.clone().sub(camera);
+            ray.far=way.length();ray.set(camera,way.normalize());
+            return ray.intersectObjects([this.fieldVisual,this.balls]).some(hit=>hit.object instanceof THREE.Mesh);
+        }).length;
+    }
+    private pathPoints(id:string) {
+        const line=this.arcs.get(id),at=line?.geometry.getAttribute('position');if(!line||!at)return [];
+        line.updateWorldMatrix(true,false);
+        return Array.from({length:at.count},(_,i)=>line.localToWorld(new THREE.Vector3().fromBufferAttribute(at,i)));
+    }
+    /** The camera as it will be once it stops gliding. */
+    private get restingCamera() {
+        if(!this.glide){this.camera.updateMatrixWorld();return this.camera;}
+        const camera=this.camera.clone();camera.position.copy(this.glide.to);camera.lookAt(this.glide.toTarget);camera.updateMatrixWorld();
+        return camera;
+    }
+    /** An outtake's dotted line, as points on the page. At rest means after the camera stops gliding. */
+    pathOnPage(id:string,atRest=false):[number,number][] {
+        const rect=this.renderer.domElement.getBoundingClientRect(),camera=atRest?this.restingCamera:this.camera;camera.updateMatrixWorld();
+        return this.pathPoints(id).map(p=>p.project(camera)).filter(p=>p.z<1).map(p=>[rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2]);
+    }
+    /** The part of the page the robot covers after the camera stops gliding. */
+    robotOnPage() {
+        if(!this.document||this.driver)return;
+        const camera=this.restingCamera;
+        const {length,width,height}=this.document.basics,rect=this.renderer.domElement.getBoundingClientRect(),corners:THREE.Vector3[]=[],signs=[-.5,.5];
+        this.robot.updateWorldMatrix(true,true);
+        for(const x of signs)for(const y of signs)for(const z of signs) {
+            corners.push(this.robot.localToWorld(new THREE.Vector3(x*length,y*width,(z+.5)*height)));
+            for(const mesh of this.meshes.values()){const base=mesh.userData.baseSize as Vec3;corners.push(mesh.localToWorld(new THREE.Vector3(x*base[0],y*base[1],z*base[2])));}
+        }
+        const box=new THREE.Box2().setFromPoints(corners.map(p=>p.project(camera)).filter(p=>p.z<1).map(p=>new THREE.Vector2(rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2)));
+        return {x:box.min.x,y:box.min.y,w:box.max.x-box.min.x,h:box.max.y-box.min.y};
+    }
+    /** Where a subsystem, or one of its faces, appears on the page. */
+    locate(id:string,face?:Face) {
+        const mesh=this.meshes.get(id);if(!mesh||this.driver)return;
+        this.camera.updateMatrixWorld();mesh.updateWorldMatrix(true,false);
+        const base=mesh.userData.baseSize as Vec3,rect=this.renderer.domElement.getBoundingClientRect(),local=new THREE.Vector3(),normal=new THREE.Vector3(),axis=face?'XYZ'.indexOf(face[1]):0;
+        if(face){normal.setComponent(axis,face[0]==='+'?1:-1);local.setComponent(axis,base[axis]/2*normal.getComponent(axis));}
+        const world=mesh.localToWorld(local),distance=this.camera.position.distanceTo(world),p=world.clone().project(this.camera);
+        if(p.z>1)return;
+        const size=face?Math.min(...base.filter((_,i)=>i!==axis)):Math.hypot(...base),fov=THREE.MathUtils.degToRad(this.camera instanceof THREE.PerspectiveCamera?this.camera.fov:43);
+        return {x:rect.left+(p.x+1)*rect.width/2,y:rect.top+(1-p.y)*rect.height/2,radius:Math.max(16,size/2/Math.tan(fov/2)/distance*rect.height/2),
+            facing:!face||normal.transformDirection(mesh.matrixWorld).dot(this.camera.position.clone().sub(world))>0};
     }
     setTransformMode(mode: 'translate' | 'scale' | 'rotate') { this.transform.setMode(mode); this.refreshTransform(); }
     navigateKey(event: KeyboardEvent): boolean {
@@ -470,7 +577,7 @@ export class Viewport {
                 offset.setFromSpherical(spherical).applyQuaternion(q.invert());
             }
         } else return false;
-        this.orbitAnchor=undefined;
+        this.orbitAnchor=this.glide=undefined;
         this.camera.position.copy(this.controls.target).add(offset);
         this.camera.lookAt(this.controls.target);
         this.controls.update();
@@ -488,7 +595,7 @@ export class Viewport {
         this.camera.lookAt(this.aim);
     }
     setDriveView(on: boolean, station: DriverStation = 2) {
-        if(on)this.orbitAnchor=undefined;
+        if(on)this.orbitAnchor=this.glide=undefined;
         const entering = on && !this.driver;
         if (entering) {
             this.editCamera = { position: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera instanceof THREE.PerspectiveCamera ? this.camera.fov : 43 };
