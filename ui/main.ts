@@ -1,4 +1,4 @@
-import {matchClock,runTicks,type DriveMode} from './drive-mode';
+import {Countdown,matchClock,runTicks,type DriveMode} from './drive-mode';
 import {drives,gears,gearFor,type Gear} from '../contracts/drivetrain';
 import {ensureField} from '../contracts/field-validation';
 import {seasons,seasonFor,pieceTypesFor,acceptedTypes,createSeasonRobot} from '../seasons/registry';
@@ -59,13 +59,31 @@ root.innerHTML = `
   </header>
   <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}</div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div><small>Score</small><strong id="hud-score">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}</div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div><small>Score</small><strong id="hud-score">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
     <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
     <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
   </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const toast = (message: string) => { const el = $('#toast'); el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); };
+const countdown = new Countdown(() => {
+    const el = $('#match-countdown');
+    el.classList.toggle('hidden', !countdown.active);
+    el.textContent = countdown.active ? String(countdown.remaining) : '';
+    renderShell();
+    updateRuntime();
+});
+// A match waits at 2:30 for the countdown. Practice, replays and resumed matches play at once.
+function play() {
+    const go = () => {
+        mode = 'running';
+        send({ type: 'play' });
+    };
+    if (driveMode !== 'match' || isReplay || snapshot?.tick) { go(); return; }
+    mode = 'paused';
+    countdown.start(() => { go(); render(); });
+}
 const modal = (content: string) => {
+    countdown.cancel();
     if (mode === 'running') {
         keys.clear();
         virtual.clear();
@@ -191,12 +209,13 @@ worker.onmessage = ({ data }: {
         workerReady = true;
         if (pendingPlay && activeView === 'drive') {
             pendingPlay = false;
-            mode = 'running';
-            send({ type: 'play' });
+            snapshot = undefined; // Drop any late update from the previous run.
+            play();
             renderShell();
         }
     }
     if (data.type === 'error') {
+        countdown.cancel();
         if (pendingPlay) {
             simulationFailed(data.message);
             return;
@@ -227,6 +246,7 @@ worker.onmessage = ({ data }: {
 };
 worker.onerror = e => simulationFailed(e.message);
 function simulationFailed(message: string) {
+    countdown.cancel();
     simulationDirty = true;
     pendingPlay = false;
     workerReady = false;
@@ -239,6 +259,7 @@ function simulationFailed(message: string) {
 }
 function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevision(next.id) && !robotMetadata.has(next.id)) || robotMetadata.get(next.id)?.createdBy===signedInUser()?.sub, view: WorkspaceView = editable ? 'edit' : 'drive') {
     robotEditable=editable;
+    countdown.cancel();
     if (mode !== 'edit')
         send({ type: 'pause' });
     mode = 'edit';
@@ -268,6 +289,7 @@ function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
         showValidation();
         return;
     }
+    countdown.cancel();
     keys.clear();
     virtual.clear();
     mode = 'paused';
@@ -320,7 +342,7 @@ function renderShell() {
         b.setAttribute('aria-pressed',String(!isReplay&&b.dataset.action==='drive:'+driveMode));
     });
     $('#match-clock').classList.toggle('hidden',driveMode!=='match'||isReplay);
-    $('#mode-tag').textContent = pendingPlay ? 'Loading…' : mode === 'edit' ? 'Edit' : isReplay ? 'Replay' : matchFinished()?'Final':mode === 'running' ? 'Live' : 'Paused';
+    $('#mode-tag').textContent = pendingPlay ? 'Loading…' : mode === 'edit' ? 'Edit' : isReplay ? 'Replay' : countdown.active ? 'Get ready' : matchFinished()?'Final':mode === 'running' ? 'Live' : 'Paused';
     $('#mode-tag').classList.toggle('live', mode === 'running');
     $('#viewport-hint').textContent = activeView === 'edit' && mode === 'edit' && doc.subsystems.some(s => s.id === selected || doc.surfaces.some(a => a.id === selected && a.owner === s.id)) ? (transformMode==='rotate'?'Drag a ring to rotate':transformMode === 'scale' ? 'Drag handles to resize' : 'Drag handles to move') : '';
     $('#drive-note').textContent = isReplay ? 'Replay' : '';
@@ -535,7 +557,7 @@ function updateRuntime() {
     $('#hud-pickups').textContent = String(s?.pickups ?? 0);
     $('#hud-time').textContent=matchClock(s?.tick??0);
     $('#hud-score').textContent = String(s?.score ?? 0);
-    $('#runtime-status').textContent = mode === 'edit' ? '' : matchFinished() ? 'Match over · Final score '+s!.score : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
+    $('#runtime-status').textContent = mode === 'edit' ? '' : countdown.active ? 'Match starts in '+countdown.remaining : matchFinished() ? 'Match over · Final score '+s!.score : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
     $('#runtime-status').classList.toggle('warning-text', !!s?.blocked.length || !!s?.slow);
 }
 function showValidation() { const issues = validate(doc); modal(modalHead('Design check', 'Validation & model scope') + `<div class="modal-body"><div class="notice">Fix errors before driving. Model notes describe the limits of this offline prototype.</div><div class="issue-list">${issues.map(i => `<button class="issue ${i.level}" data-issue="${esc(i.object)}"><span>${i.level === 'error' ? '⚠' : 'ⓘ'}</span><div><strong>${i.level === 'error' ? 'Fix required' : 'Model note'}</strong><p>${esc(displayIssue(i.message))}</p></div></button>`).join('')}</div></div>`); }
@@ -935,6 +957,7 @@ window.addEventListener('keyup', e => {
     sendControls();
 });
 function loseFocus() {
+    countdown.cancel();
     padControls=gamepadControls();
     keys.clear();
     virtual.clear();
@@ -974,7 +997,7 @@ function setPropertiesVisible(visible: boolean) {
     if (activeView === 'graph') requestAnimationFrame(() => graph.fit());
 }
 function resumeDrive() {
-    if (pendingPlay || mode === 'running') return;
+    if (pendingPlay || countdown.active || mode === 'running') return;
     if(!simulationDirty&&matchFinished()){
         mode='paused';
         render();
@@ -984,8 +1007,7 @@ function resumeDrive() {
         start();
         return;
     }
-    mode = 'running';
-    send({ type: 'play' });
+    play();
     render();
 }
 function setWorkspaceView(view: WorkspaceView) {
@@ -993,6 +1015,7 @@ function setWorkspaceView(view: WorkspaceView) {
     if(!robotEditable && view!=='drive')return;
     const previous = activeView;
     activeView = view;
+    if (view !== 'drive') countdown.cancel();
     if (view !== 'drive' && mode !== 'edit') {
         if (workerReady || pendingPlay) send({ type: 'pause' });
         mode = 'edit';

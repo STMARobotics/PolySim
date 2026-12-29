@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { inventoryFraction, resizedDimensions } from './editor-model';
-import { stationCameraPosition, trackingFactor, configureEditOrbit, anchorOrbit, orbitPoint, type DriverStation } from './camera-model';
+import { stationCameraPosition, trackingFactor, trackRobot, robotExtent, FORWARD, type DriverView, configureEditOrbit, anchorOrbit, orbitPoint, type DriverStation } from './camera-model';
 import { FACES, type RobotDocument, type Face, type Vec3 } from '../contracts/model';
 import {seasonFor} from '../seasons/registry';
 import {scoringPlanes} from '../simulation/field';
@@ -44,7 +44,6 @@ export class Viewport {
     private fromRotation = new THREE.Quaternion();
     private toRotation = new THREE.Quaternion();
     private aim = new THREE.Vector3();
-    private robotAimHeight = .5;
     private selection?: THREE.LineSegments;
     private arcs = new Map<string,THREE.LineSegments>();
     private arcKey='';
@@ -69,7 +68,7 @@ export class Viewport {
     }>();
     private fillCaps = new Map<string, THREE.Mesh>();
     private station: DriverStation = 2;
-    private driverAim = new THREE.Vector3();
+    private driverView: DriverView = FORWARD;
     private driverEye = new THREE.Vector3();
     private lastFrame = performance.now();
     private editCamera?: {
@@ -230,8 +229,7 @@ export class Viewport {
             if (this.driver) {
                 const alpha = trackingFactor(dt);
                 this.camera.position.lerp(this.driverEye, alpha);
-                this.driverAim.lerp(this.robotTarget(), alpha);
-                this.camera.lookAt(this.driverAim);
+                this.aimDriver(alpha);
             }
             else {
                 this.controls.update();
@@ -333,7 +331,6 @@ export class Viewport {
         this.transform.detach();
         this.document = d;this.makeField();this.frameGeometry=undefined;this.arcKey='';
         this.selected = selected;
-        this.robotAimHeight = Math.max(.25, Math.max(d.basics.height, ...d.subsystems.map(s => s.position[2] + s.size[2] / 2)) / 2);
         this.disposeGroup(this.blocks);
         this.meshes.clear();
         this.fillUniforms.clear();
@@ -458,8 +455,13 @@ export class Viewport {
     }
     setEditing(on: boolean) { if(!on)this.orbitAnchor=undefined; this.editing = on; this.refreshTransform(); }
     private refreshTransform() { this.transform.enabled = this.editing && !this.drawing && !this.driver && !this.assigningAction; this.transform.getHelper().visible = this.transform.enabled && !!this.transform.object; }
-    private robotTarget() {
-        this.aim.copy(this.robot.position); this.aim.z += this.robotAimHeight; return this.aim;
+    private aimDriver(factor: number) {
+        if (!(this.camera instanceof THREE.PerspectiveCamera) || !this.document) return;
+        const { x, y, z } = this.camera.position, extent = robotExtent(this.document.basics, this.frameGeometry ?? this.document.subsystems);
+        this.driverView = trackRobot(this.driverView, [x, y, z], [this.robot.position.x, this.robot.position.y], extent, this.camera.fov, this.camera.aspect, factor);
+        const { yaw, pitch } = this.driverView;
+        this.aim.set(x + Math.cos(pitch) * Math.cos(yaw), y + Math.cos(pitch) * Math.sin(yaw), z + Math.sin(pitch));
+        this.camera.lookAt(this.aim);
     }
     setDriveView(on: boolean, station: DriverStation = 2) {
         if(on)this.orbitAnchor=undefined;
@@ -484,13 +486,12 @@ export class Viewport {
         this.driverEye.set(...stationCameraPosition(station,seasonFor(this.document?.seasonId ?? 'practice-balls').length,seasonFor(this.document?.seasonId ?? 'practice-balls').width));
         if (entering) {
             this.camera.position.copy(this.driverEye);
-            this.driverAim.copy(this.robotTarget());
-            this.camera.lookAt(this.driverAim);
         }
         if (on && this.camera instanceof THREE.PerspectiveCamera) {
             this.camera.fov = 65;
             this.camera.updateProjectionMatrix();
         }
+        if (entering) this.aimDriver(1);
         this.controls.enabled = !on && !this.drawing;
         this.refreshTransform();
         this.lastFrame = performance.now();

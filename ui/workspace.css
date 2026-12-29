@@ -440,3 +440,5 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 #app .graph-node.subsystem .node-info{font-size:12px}
 
 .graph-node.any-state>rect:first-of-type{stroke-dasharray:6 4}
+.match-countdown{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-family:Geo,sans-serif;font-size:min(38vh,260px);line-height:1;color:#ffe044;text-shadow:0 4px 0 #0d1729,0 0 32px #0d1729}
+.match-countdown.hidden{display:none}
