@@ -17,7 +17,9 @@ import { RenderProfile } from './render-profile';
 import { RenderFrames, PLAYBACK_DELAY, blendParts, blendYaw } from './render-frames';
 import {OtherRobots,ALLIANCE_COLORS} from './other-robots';
 import type {Entrant} from '../contracts/match';
-import {startPose} from '../simulation/runtime';
+import {RAPIER,startPose} from '../simulation/runtime';
+import {OuttakePreview} from '../simulation/outtake-preview';
+import {Guides} from './guides';
 import {pieceGeometry} from './piece-geometry';
 import {instancedBoxes} from './instanced-boxes';
 import {orientation} from '../contracts/geometry';
@@ -60,6 +62,13 @@ export class Viewport {
     /** In a match on another computer, says each display frame where to draw this player's robot. */
     livePose?:(now:number)=>{x:number;y:number;yaw:number}|undefined;
     private document?: RobotDocument;
+    private guides = new Guides();
+    private showGuides = false;
+    private preview?: OuttakePreview;
+    private previewing = '';
+    private previewStuck = false;
+    /** Called once when a simulated outtake cannot release anything. */
+    onPreviewStuck?: () => void;
     private selected = '';
     private actionHighlight?:THREE.Mesh;
     private actionHighlightKey='';
@@ -169,7 +178,7 @@ export class Viewport {
         this.makeField();
         document.fonts.load('40px "Mona Sans"').then(() => { for (const label of this.textLabels)
             this.paintLabel(label); }).catch(() => { });
-        this.robot.add(this.blocks);
+        this.robot.add(this.blocks, this.guides);
         this.scene.add(this.robot, this.balls);
         this.resizeObserver = new ResizeObserver(() => this.resize());
         this.resizeObserver.observe(host);
@@ -238,6 +247,7 @@ export class Viewport {
             if (!host.clientWidth || !host.clientHeight)
                 return;
             this.animateSnapshot(now);
+            this.animatePreview(dt);
             if (this.driver) {
                 const alpha = trackingFactor(dt);
                 this.camera.position.lerp(this.driverEye, alpha);
@@ -297,6 +307,23 @@ export class Viewport {
         for(const type of season.pieceTypes){const mesh=new THREE.InstancedMesh(pieceGeometry(type),new THREE.MeshStandardMaterial({color:type.color,roughness:.7}),256);mesh.castShadow=true;mesh.frustumCulled=false;mesh.count=0;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);this.pieceMeshes.set(type.id,mesh);this.balls.add(mesh);}
         this.placeEye();
     }
+    setGuides(on: boolean) { this.showGuides = on; this.drawGuides(); }
+    private drawGuides() { this.guides.show(this.showGuides && !this.driver && !this.fieldEditing ? this.document : undefined); }
+    /** Fires one outtake of the parked robot until called again without one. */
+    simulateOuttake(id = '') {
+        if (id === this.previewing) return;
+        this.previewing = id; this.previewStuck = false;
+        if (this.preview) { this.preview.dispose(); this.preview = undefined; this.updatePieces(this.fieldPieces()); }
+        if (id) void RAPIER.init().then(() => {
+            if (this.previewing === id && !this.preview && this.document) this.preview = new OuttakePreview(this.document, startPose(seasonFor(this.document.seasonId)));
+        });
+    }
+    private animatePreview(dt: number) {
+        if (!this.preview) return;
+        this.preview.advance(dt, this.previewing);
+        this.updatePieces([...this.fieldPieces(), ...this.preview.pieces]);
+        if (this.preview.stuck !== this.previewStuck) { this.previewStuck = this.preview.stuck; if (this.previewStuck) this.onPreviewStuck?.(); }
+    }
     setFieldEditing(on:boolean){
         if(on===this.fieldEditing)return;
         this.orbitAnchor=undefined;this.fieldEditing=on;
@@ -348,6 +375,7 @@ export class Viewport {
         this.transform.detach();
         this.document = d;this.makeField();this.frameGeometry=undefined;this.arcKey='';
         this.selected = selected;
+        this.preview?.setRobot(d);this.drawGuides();
         this.disposeGroup(this.blocks);
         this.meshes.clear();
         this.fillUniforms.clear();
@@ -408,9 +436,10 @@ export class Viewport {
         const start=startPose(seasonFor(this.document?.seasonId ?? 'practice-balls'),this.seat);
         this.robot.position.set(start.x, start.y, 0);
         this.robot.rotation.z = start.yaw;
-        this.updatePieces(seasonFor(this.document?.seasonId ?? 'practice-balls').pieces.map(p => ({ id:p.id,type:p.type,position:p.position,rotation:[0,0,0,1] as [number,number,number,number] })));
+        this.updatePieces(this.fieldPieces());
         this.frameGeometry=undefined;this.arcKey='';this.previewArc();
     }
+    private fieldPieces(): Snapshot['pieces'] { return seasonFor(this.document?.seasonId ?? 'practice-balls').pieces.map(p => ({ id:p.id,type:p.type,position:p.position,rotation:[0,0,0,1] })); }
     /** Shows every robot in a match from this player's station, or goes back to one robot. */
     setMatch(entrants?:readonly Entrant[],me=0,remote=false) {
         this.others?.dispose();this.others=undefined;
@@ -482,6 +511,7 @@ export class Viewport {
         const points=path&&this.pathPoints(path)||[],{length,width}=this.document.basics;
         const box=new THREE.Box3().setFromPoints(points);
         for(const x of [-length/2,length/2+.3])for(const y of [-width/2,width/2])for(const z of [0,.8])box.expandByPoint(new THREE.Vector3(x,y,z).add(this.robot.position));
+        if(!points.length&&this.guides.children.length)box.union(new THREE.Box3().setFromObject(this.guides));
         const ball=box.getBoundingSphere(new THREE.Sphere()),view=this.renderer.domElement.getBoundingClientRect(),panel=this.panel?.();
         // Beside the inspector the panel can be at any height, so the robot goes left of it when there is room.
         const free=openArea(view,panel&&!points.length&&panel.left-view.left>=240?{...panel,top:view.top}:panel,[1,1]);
@@ -530,6 +560,12 @@ export class Viewport {
     pathOnPage(id:string,atRest=false):[number,number][] {
         const rect=this.renderer.domElement.getBoundingClientRect(),camera=atRest?this.restingCamera:this.camera;camera.updateMatrixWorld();
         return this.pathPoints(id).map(p=>p.project(camera)).filter(p=>p.z<1).map(p=>[rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2]);
+    }
+    /** Brings the robot into view if most of it is off screen. */
+    reveal() {
+        const robot=this.robotOnPage();if(!robot)return;
+        const view=this.renderer.domElement.getBoundingClientRect(),x=robot.x+robot.w/2,y=robot.y+robot.h/2;
+        if(!(x>view.left&&x<view.right&&y>view.top&&y<view.bottom))this.look();
     }
     /** The part of the page the robot covers after the camera stops gliding. */
     robotOnPage() {
@@ -613,7 +649,7 @@ export class Viewport {
         if (on !== this.driver) this.renderer.setPixelRatio(Math.min(devicePixelRatio, on ? 1 : 1.5));
         this.station = station;
         this.driver = on;
-
+        this.drawGuides();
         this.placeEye();
         if (entering) {
             this.camera.position.copy(this.driverEye);

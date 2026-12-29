@@ -56,6 +56,8 @@ for(const sy of [-1,1]) {
 }
 for(const sx of [-1,1])box('alliance-wall:'+sx,[sx*(length/2+.05),0,.55],[.10,width-2.1,1.10],sx<0?0x286dcc:0xc93648);
 export const reefscape:SeasonDefinition={id:'reefscape-2025',title:'2025 · REEFSCAPE',version:'1.1.0',length,width,start:[-6.8,0,0],
+    // Game manual G415 and R105 (1 ft 6 in past the perimeter), and R104 (3 ft 6 in tall at the start).
+    limits:{reach:inch(18),startHeight:inch(42)},
     pieceTypes:[{id:'coral',name:'Coral',shape:'tube',size:[inch(11.875),inch(4.5),inch(4.5)],radius:Math.hypot(inch(11.875)/2,inch(2.25)),innerRadius:inch(2),mass:.65,color:0xf4f3e8,bounciness:.35},{id:'algae',name:'Algae',shape:'sphere',size:[inch(16.25),inch(16.25),inch(16.25)],radius:inch(8.125),mass:.4,color:0x46c99a,bounciness:.35}],pieces,geometry,
     defaults:{bounciness:{coral:.35,algae:.35},scoringElements:goals,sources:[-1,1].flatMap(sx=>[-1,1].map(sy=>({id:`station:${sx}:${sy}`,name:`${sx<0?'Blue':'Red'} coral station ${sy<0?1:2}`,position:[sx*(length/2-1.05),sy*(width/2-1.05),inch(41)],velocity:[-sx*.7,-sy*.7,-.6] as Vec3,pieceType:'coral',enabled:true,mode:'proximity' as const,proximity:1.6,cooldown:1.5})))}
 };

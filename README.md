@@ -128,6 +128,10 @@ Edit uses [Onshape-style navigation](https://cad.onshape.com/help/Content/View/v
 
 In Practice Lab, the raised blue basket is a one-point target. Launch speed/direction must match your release location. Dotted trajectories preview every active outtake and every configured output grid cell, including rotated subsystems and every release face. They do not include inherited robot/actuator motion or collisions.
 
+New outtakes point level (local pitch 0). Select an outtake in **Edit** and choose **Simulate** to release its game pieces over and over from the parked robot, at the action rate and with the same launch and collision physics as Drive. Each test piece disappears after 2 seconds, and at most 120 exist at once. Simulate follows edits as you make them, never changes the robot, and stops when you select something else or leave Edit.
+
+**Guides** in the Edit toolbar draws dotted lines around the robot: each scoring height from the robot's field configuration, and the season's size limits. REEFSCAPE uses the game manual's 18 in reach past the robot perimeter (G415, R105) and 42 in starting height (R104), measured here from the chassis length and width. Practice Lab has no size limits.
+
 **Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Find **Import** and **Export JSON** in **Library**. Use **Export JSON** for backups or transfer between browsers/devices. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
 
 ## Source structure

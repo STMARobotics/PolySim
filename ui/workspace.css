@@ -486,3 +486,4 @@ dialog.confirm-dialog{width:420px;padding:20px}
 .library-dialog .card-footer{gap:5px}
 .library-dialog .card-footer button{padding-inline:9px}.library-dialog .card-footer .text-button{padding-inline:5px}
 @media(max-width:880px){#app .workspace[data-view=drive] .viewport-toolbar{height:auto;flex-wrap:wrap;justify-content:flex-start;padding:4px 8px;gap:5px 8px}}
+#app [data-action=simulate]{margin-bottom:10px}

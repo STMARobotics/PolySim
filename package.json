@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build && npm run build:backend",
     "preview": "node scripts/serve.mjs",
     "standalone": "npm run build:offline && node scripts/build-standalone.mjs",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/*.test.ts && tsx --test tests/realtime/*.test.ts",
     "benchmark:piles": "tsx scripts/benchmark-piles.mts",
     "check": "tsc --noEmit",
     "dev:offline": "vite --mode offline --host 127.0.0.1",

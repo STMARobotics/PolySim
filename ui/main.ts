@@ -49,6 +49,10 @@ let capturingBinding: {
     id: string;
     path: string;
 } | undefined;
+// The outtake being tried in the 3D editor.
+let simulating = '';
+const GUIDES='polysim.guides';
+let guides = (() => { try { return localStorage.getItem(GUIDES) === 'on'; } catch { return false; } })();
 let undo: RobotDocument[] = [], redo: RobotDocument[] = [], dirty = false, drawing = false, lastUI = 0;
 let driveMode:DriveMode='practice';
 const driveGears=new DriveGears();
@@ -64,7 +68,7 @@ root.innerHTML = `
   </header>
   <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}${button('guides','Guides','text-button guides-toggle','Show scoring heights and size limits around the robot')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
     <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
     <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
   </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" popover="manual" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
@@ -198,6 +202,8 @@ try {
 catch (e) {
     $('#viewport').insertAdjacentHTML('beforeend', `<div class="viewport-error"><h3>3D viewport unavailable</h3><p>Enable WebGL in a current desktop browser. The graph and numeric editor remain available.</p><small>${esc(e)}</small></div>`);
 }
+viewport?.setGuides(guides);
+if (viewport) viewport.onPreviewStuck = () => toast('No game piece can come out. Check what is in front of the release face.');
 const graph = new GraphView($('#graph'), selectGraph, (which,p)=>commit(d=>{if(graphMode==='travel')d.layout[which]=p;else d.subsystems.find(s=>s.id===stateOwner)!.stateLayout![which]=p;}), (a,b,type)=>{
     if(graphMode==='travel'){addConnection(a,b,type);return;}
     const sub=doc.subsystems.find(s=>s.id===stateOwner);if(!sub||a===b||(a!==ANY_STATE&&!sub.states!.some(s=>s.id===a))||!sub.states!.some(s=>s.id===b))return;
@@ -436,11 +442,13 @@ function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
     setWorkspaceView('drive');
 }
 function render() {
+    if (simulating && (simulating !== selected || activeView !== 'edit' || doc.surfaces.find(s => s.id === simulating)?.type !== 'outtake')) simulating = '';
     renderShell();
     renderTree();
     renderInspector();
     viewport?.setFieldEditing(inspectorScope==='field'&&activeView==='edit');
     viewport?.setDocument(activeView==='drive'?driven():previewDocument(doc,openStates), selected);
+    viewport?.simulateOuttake(simulating);
     if (mode !== 'edit' && snapshot)
         viewport?.update(snapshot);
     if (viewport)
@@ -469,6 +477,8 @@ function renderShell() {
     document.querySelectorAll<HTMLButtonElement>('[data-action^="drive:"]').forEach(b=>{
         b.setAttribute('aria-pressed',String(!isReplay&&b.dataset.action==='drive:'+driveMode));
     });
+    $('.guides-toggle').classList.toggle('active',guides);$('.guides-toggle').setAttribute('aria-pressed',String(guides));
+    $('.guides-toggle').classList.toggle('hidden',inspectorScope==='field');
     const online=driveMode==='multiplayer',inMatch=multiplayer.inMatch,geared=online?multiplayer.picked:doc;
     $('.gear-tools').classList.toggle('hidden',online&&!multiplayer.choosing);
     $('.gear-tools').querySelectorAll<HTMLElement>('button').forEach((b,i)=>{
@@ -593,7 +603,7 @@ function renderInspector() {
         html += section('Action rate', field('Minimum interval · s', 'surface.interval', surface.interval));
         if (surface.type === 'outtake')
             html += section('Launch configuration', dropdown('Release face', 'releaseFace', surface.faces[0] ?? '+X', surface.faces.map(f => [f, f])) + field('Exit speed · m/s', 'surface.speed', surface.speed) + `<div class="vector-label">Simultaneous game piece outtake</div><div class="two-buttons">${field('Units X · across', 'surface.unitsX', surface.unitsX ?? 1, 'number', '1')}${field('Units Y · up', 'surface.unitsY', surface.unitsY ?? 1, 'number', '1')}</div>` + field('Local yaw · degrees', 'surface.yaw', surface.yaw) + field('Local pitch · degrees', 'surface.pitch', surface.pitch) + vectorFields('Exit angular velocity · deg/s', 'surface.spin', surface.spin) + `<p class="help-text">Yaw/pitch use the subsystem frame (+X at zero). Robot point velocity and angular velocity are added at release. Ball orientation has no aerodynamic effect.</p>`);
-        html += section('Surface actions', button('delete', 'Delete action surface', 'danger wide'));
+        html += section('Surface actions', (surface.type === 'outtake' ? button('simulate', simulating === surface.id ? 'Stop' : 'Simulate', 'secondary wide', 'Keep releasing game pieces to see where they go') : '') + button('delete', 'Delete action surface', 'danger wide'));
     }
     else if (edge) {
         const action = surfaceForEdge(doc, edge);
@@ -986,6 +996,21 @@ document.addEventListener('click', async e => {
         viewport?.setDrawing(false);
         viewport?.setTransformMode(transformMode);
         renderShell();
+        return;
+    }
+    if (action === 'guides') {
+        guides = !guides;
+        try { localStorage.setItem(GUIDES, guides ? 'on' : 'off'); } catch { /* It still works until the page closes. */ }
+        viewport?.setGuides(guides);
+        if (guides) viewport?.reveal();
+        renderShell();
+        return;
+    }
+    if (action === 'simulate') {
+        simulating = simulating === selected ? '' : selected;
+        if (simulating && activeView !== 'edit') setWorkspaceView('edit');
+        else render();
+        if (simulating) viewport?.reveal();
         return;
     }
     if (action === 'properties:hide') {

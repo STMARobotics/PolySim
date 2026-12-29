@@ -2,7 +2,7 @@ import {StateEngine} from './states';
 import {TargetingEngine} from './targeting';
 import {Chassis,type Pose} from './chassis';
 import {allianceOf,type Alliance,type Entrant} from '../contracts/match';
-import {orientation,rotate3,inverse,faceFrame,launchDirection,multiply,type Quat} from '../contracts/geometry';
+import {multiply,type Quat} from '../contracts/geometry';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {triggerActive} from '../contracts/triggers';
 import { DT, clone, ticksFor, validate, syncSurfaceLinks, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
@@ -10,7 +10,8 @@ import {seasonFor,acceptedTypes} from '../seasons/registry';
 import type {PieceDefinition,SeasonDefinition} from '../contracts/field';
 import {ensureField} from '../contracts/field-validation';
 import {FieldEngine,type ScoringPlane} from './field';
-import {pieceShape,pieceCollider,ENVIRONMENT_COLLISION_GROUPS,FLOOR_COLLISION_GROUPS} from './piece-physics';
+import {pieceShape} from './piece-physics';
+import {addField,addPiece,releaseFrom,surfaceFrame} from './launch';
 import { GraphEngine } from './graph';
 import { outtakeOffsets } from './outtake-grid';
 import type { Controls, InputFrame, RobotFrame, Snapshot } from './protocol';
@@ -59,9 +60,7 @@ export class SimRobot {
     }
     updateParts(){this.chassis.updateParts(this.document.subsystems);}
     surfaceFrame(s:Surface) {
-        const b=this.document.subsystems.find(b=>b.id===s.owner)!,pose=this.pose(),local=faceFrame(b,s),robotQ=orientation(pose.yaw);
-        const center=rotate3(local.center,robotQ),normal=rotate3(local.normal,robotQ);
-        return {...local,b,center:[pose.x+center[0],pose.y+center[1],center[2]] as Vec3,normal,world:(v:Vec3)=>rotate3(rotate3(v,local.q),robotQ),local:(v:Vec3)=>rotate3(rotate3(v,inverse(robotQ)),inverse(local.q))};
+        return surfaceFrame(this.document.subsystems.find(b=>b.id===s.owner)!,s,this.pose());
     }
     frame():RobotFrame {
         const fills:Record<string,number>={};
@@ -103,9 +102,7 @@ export class Simulation {
         this.world = new RAPIER.World({ x: 0, y: 0, z: -9.81 });
         this.world.timestep = DT;
         this.world.numSolverIterations = 2;
-        const fixed = (x: number, y: number, z: number, sx: number, sy: number, sz: number) => this.world.createCollider(RAPIER.ColliderDesc.cuboid(sx / 2, sy / 2, sz / 2).setTranslation(x, y, z).setFriction(0.7).setRestitution(0).setCollisionGroups(FLOOR_COLLISION_GROUPS));
-        fixed(0,0,-.1,this.season.length,this.season.width,.2);
-        for(const g of this.season.geometry)if(g.solid)this.world.createCollider(RAPIER.ColliderDesc.cuboid(...g.size.map(v=>v/2) as Vec3).setTranslation(...g.position).setRotation(orientation(g.yaw ?? 0,g.pitch,g.roll)).setFriction(.7).setRestitution(0).setCollisionGroups(ENVIRONMENT_COLLISION_GROUPS));
+        addField(this.world,this.season);
         const targets=this.field.targets(),clearance=this.season.pieceTypes[0].radius+.045;
         if(entrants)for(const e of entrants)this.robots.push(new SimRobot(this.world,this.prepare(e.document),startPose(this.season,e),targets,clearance,e.alliance));
         else this.robots.push(new SimRobot(this.world,document,startPose(this.season),targets,clearance));
@@ -131,11 +128,7 @@ export class Simulation {
     private event(s: string) { this.log.unshift(`${(this.tick * DT).toFixed(2)} s  ${s}`); this.log.length = Math.min(40, this.log.length); }
     private spawn(id: string, position: Vec3, velocity: Vec3, spin: Vec3,type=this.season.pieceTypes[0].id,rotation:Quat={x:0,y:0,z:0,w:1}) {
         const definition=this.definition(type);this.pieceTypes.set(id,type);
-        const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(...position).setRotation(rotation).setLinvel(...velocity).setAngvel({ x: spin[0], y: spin[1], z: spin[2] }).setCcdEnabled(true));
-        // Rolling tubes otherwise never come to rest, which keeps them simulating.
-        if(definition.shape==='tube')body.setAngularDamping(.5);
-        this.world.createCollider(pieceCollider(definition).setFriction(.6).setRestitution(this.document.field!.bounciness![type]).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Max),body);
-        this.bodies.set(id, body);
+        this.bodies.set(id, addPiece(this.world,definition,this.document.field!.bounciness![type],position,velocity,spin,rotation));
     }
     private award(goal:{id:string;points:number},robot?:SimRobot) {
         this.scored++;this.score+=goal.points;
@@ -194,11 +187,10 @@ export class Simulation {
             const offsets = outtakeOffsets(s.unitsX ?? 1, s.unitsY ?? 1, candidates.length, frame.axis,spacing);
             let released = 0;
             for (const [index, offset] of offsets.entries()) {
-                const token = candidates[index], tangent = frame.world(offset);
+                const token = candidates[index];
                 const definition=this.season.pieceTypes.find(p=>p.id===(token.pieceType ?? this.season.pieceTypes[0].id))!;
-                const p = frame.center.map((n, i) => n + frame.normal[i] * (definition.radius + .045) + tangent[i]) as Vec3;
-                const pose=robot.pose(),releaseRotation=multiply(orientation(pose.yaw+frame.b.yaw,frame.b.pitch,frame.b.roll),orientation(s.yaw,-s.pitch));
-                const piece=pieceShape(definition),shapeRotation=multiply(releaseRotation,piece.rotation),mouth=frame.center.map((n,i)=>n+tangent[i]) as Vec3;
+                const pose=robot.pose(),{position:p,mouth,rotation:releaseRotation,velocity:exit,spin}=releaseFrom(frame,s,pose,definition,offset);
+                const piece=pieceShape(definition),shapeRotation=multiply(releaseRotation,piece.rotation);
                 const handoff=this.field.tryReceive(token.id,definition.id,mouth,p,(plane,at)=>this.touches(definition,releaseRotation,plane,at),definition.radius,(plane,from,to)=>!!piece.shape.castShape(
                     vector(from),shapeRotation,{x:to[0]-from[0],y:to[1]-from[1],z:to[2]-from[2]},
                     new RAPIER.Cuboid(...plane.size.map(v=>v/2) as Vec3),vector(plane.position),plane.rotation,
@@ -219,9 +211,7 @@ export class Simulation {
                     continue;
                 }
                 const v = robot.body.linvel(), omega = robot.body.angvel().z;
-                const dir = frame.world([Math.cos(s.pitch)*Math.cos(s.yaw),Math.cos(s.pitch)*Math.sin(s.yaw),Math.sin(s.pitch)]);
-                const velocity: Vec3 = [v.x - omega * (p[1] - pose.y) + s.speed * dir[0], v.y + omega * (p[0] - pose.x) + s.speed * dir[1], s.speed * dir[2]];
-                const spin = frame.world(s.spin);
+                const velocity: Vec3 = [v.x - omega * (p[1] - pose.y) + exit[0], v.y + omega * (p[0] - pose.x) + exit[1], exit[2]];
                 this.spawn(token.id,p,velocity,[spin[0],spin[1],spin[2]+omega],definition.id,releaseRotation);
                 robot.graph.tokens.delete(token.id);
                 this.released.add(token.id);

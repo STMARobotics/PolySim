@@ -137,7 +137,7 @@ export function syncSurfaceLinks(d: RobotDocument): RobotDocument {
     return d;
 }
 export function createAction(owner: Subsystem, type: Surface['type'], face: Face): Surface {
-    return {id: id(), name: `${owner.name} Action`, owner: owner.id, faces: [face], type, interval: .2, speed: 8, yaw: 0, pitch: .45, spin: [0,0,0], unitsX: 1, unitsY: 1};
+    return {id: id(), name: `${owner.name} Action`, owner: owner.id, faces: [face], type, interval: .2, speed: 8, yaw: 0, pitch: 0, spin: [0,0,0], unitsX: 1, unitsY: 1};
 }
 export function validConnection(d: RobotDocument, source: string, target: string): boolean {
     if (source === target)
