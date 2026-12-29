@@ -120,3 +120,20 @@ test('multi-face intake cannot capture one piece twice', () => {
         sim.free();
     }
 });
+
+test('rotation spins up gradually and brakes firmly but not instantly on release, reversal or easing off', () => {
+    const sim = new Simulation(sampleRobot()), turn = (value: number, ticks = 1) => { for (let i = 0; i < ticks; i++) sim.step({ x: 0, y: 0, turn: value, held: [] }); return sim.robot.angvel().z; };
+    try {
+        assert.ok(turn(1) < .06);
+        const full = turn(1, 240);
+        assert.ok(full > 5);
+        assert.ok(turn(0) > full * .8, 'the first tick only starts the brake');
+        assert.ok(Math.abs(turn(0, 14)) < 1e-6, 'stopped within an eighth of a second');
+        turn(1, 240);
+        const reversed = turn(-1, 15);
+        assert.ok(reversed < 0 && reversed > -.3);
+        turn(1, 300);
+        const eased = turn(.1, 15), steady = turn(.1, 60);
+        assert.ok(eased > 0 && Math.abs(eased - steady) < 1e-6);
+    } finally { sim.free(); }
+});

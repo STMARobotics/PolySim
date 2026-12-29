@@ -21,6 +21,8 @@ const rotate = (x: number, y: number, a: number): [
 export const MAX_LOOSE_PIECES = 60;
 const CONTACT_MARGIN = .002;
 const vector = (v: Vec3) => ({ x: v[0], y: v[1], z: v[2] });
+// Rotation in rad/s²: spin up gradually, but brake hard so the robot barely coasts past the driver's input.
+const SPIN_UP = 6, SPIN_BRAKE = 80;
 const zero = (): Controls => ({ x: 0, y: 0, turn: 0, held: [] });
 export class Simulation {
     world: RAPIER.World;
@@ -201,8 +203,10 @@ export class Simulation {
         }
         const current = this.robot.linvel(), dx = x - current.x, dy = y - current.y, mag = Math.hypot(dx, dy), limit = b.acceleration * DT;
         this.robot.setLinvel({ x: current.x + dx * Math.min(1, limit / (mag || 1)), y: current.y + dy * Math.min(1, limit / (mag || 1)), z: 0 }, true);
-        const oldW = this.robot.angvel().z;
-        this.robot.setAngvel({ x: 0, y: 0, z: oldW + Math.max(-6 * DT, Math.min(6 * DT, w - oldW)) }, true);
+        const spin = this.robot.angvel().z, wanted = spin * w > 0 ? Math.sign(w) * Math.min(Math.abs(spin), Math.abs(w)) : 0;
+        // Shed unwanted rotation first; only then spin up toward the new input.
+        const kept = spin + Math.max(-SPIN_BRAKE * DT, Math.min(SPIN_BRAKE * DT, wanted - spin));
+        this.robot.setAngvel({ x: 0, y: 0, z: Math.abs(kept - wanted) < 1e-9 ? wanted + Math.max(-SPIN_UP * DT, Math.min(SPIN_UP * DT, w - wanted)) : kept }, true);
         this.previous.clear();
         for (const [id, body] of this.bodies) {
             const p = body.translation();

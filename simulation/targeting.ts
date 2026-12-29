@@ -52,7 +52,7 @@ export function solveTurretAim(sub:Subsystem,startYaw:number,pose:AimPose,motion
 }
 
 export function aimingTurn(error:number,maxSpeed:number):number {
-    // Brake within the same 6 rad/s² acceleration limit used by the drivetrain.
+    // Ease into the target heading with a 6 rad/s² approach, although the drivetrain can brake harder.
     return Math.sign(error)*Math.min(maxSpeed,4*Math.abs(error),Math.sqrt(12*Math.abs(error)));
 }
 
