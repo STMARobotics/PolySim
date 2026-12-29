@@ -44,6 +44,9 @@ test('CloudFront keeps the bucket private and never caches auth or API responses
 test('focused API routes cover auth, versioned robot storage and read-only seasons with cost-minimized logging',()=>{
     const routes=Object.values(b.findResources('AWS::ApiGatewayV2::Route')).map(r=>r.Properties.RouteKey);
     assert.ok(routes.includes('POST /api/robots/{robotId}/revisions'));assert.ok(routes.includes('POST /api/auth/logout'));
+    for(const route of ['GET /api/matches','POST /api/matches','POST /api/matches/{matchId}','POST /api/matches/{matchId}/join','GET /api/matches/{matchId}/join/{peerId}'])assert.ok(routes.includes(route),route);
+    assert.equal(Object.keys(b.findResources('AWS::Lambda::Function')).filter(id=>/^(auth|robots|seasons)Function/.test(id)).length,3,'matches add no function of their own');
+    assert.equal(Object.values(b.findResources('AWS::ApiGatewayV2::Api')).filter(r=>r.Properties.ProtocolType==='WEBSOCKET').length,0);
     assert.ok(!routes.some((r:string)=>r.startsWith('DELETE ')));assert.ok(!routes.some((r:string)=>r.startsWith('POST /api/seasons')));
     b.hasResourceProperties('AWS::ApiGatewayV2::Stage',{AccessLogSettings:Match.objectLike({Format:Match.stringLikeRegexp('requestId')})});
     assert.equal(Object.keys(b.findResources('AWS::CloudWatch::Alarm')).length,0);

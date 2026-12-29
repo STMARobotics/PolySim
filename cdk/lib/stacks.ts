@@ -41,7 +41,7 @@ export class BackendStack extends cdk.Stack {
             const fn=new lambda.Function(this,name+'Function',{
                 runtime:lambda.Runtime.NODEJS_24_X,architecture:lambda.Architecture.ARM_64,handler:'index.handler',code:lambda.Code.fromAsset(resolve('service-dist',name)),
                 memorySize:512,timeout:cdk.Duration.seconds(15),reservedConcurrentExecutions:name==='auth'?10:20,logGroup:group,
-                environment:{APP_ENV:'production',APP_ORIGIN:'https://'+config.hostname,ALLOWED_DOMAIN:config.allowedDomain,GOOGLE_CLIENT_ID:config.googleClientId,GOOGLE_SECRET_PARAMETER:config.googleSecretParameter,DATA_TABLE:data.tableName,SESSIONS_TABLE:sessions.tableName,ADMIN_EMAILS:config.adminEmails.join(',')},
+                environment:{APP_ENV:'production',APP_ORIGIN:'https://'+config.hostname,ALLOWED_DOMAIN:config.allowedDomain,GOOGLE_CLIENT_ID:config.googleClientId,GOOGLE_SECRET_PARAMETER:config.googleSecretParameter,DATA_TABLE:data.tableName,SESSIONS_TABLE:sessions.tableName,ADMIN_EMAILS:config.adminEmails.join(','),...(config.relayUrl?{RELAY_URL:config.relayUrl}:{})},
             });
             fn.addToRolePolicy(new iam.PolicyStatement({actions:['dynamodb:GetItem'],resources:[sessions.tableArn]}));
             this.functions.push(fn);return fn;
@@ -64,6 +64,11 @@ export class BackendStack extends cdk.Stack {
         route('/api/robots/{robotId}/revisions',[api.HttpMethod.GET,api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}/revisions/{revision}',[api.HttpMethod.GET],robots);
         route('/api/robots/{robotId}/archive',[api.HttpMethod.PATCH],robots);
+        // Match hosting reuses the robots function and table, so it adds no resources of its own.
+        route('/api/matches',[api.HttpMethod.GET,api.HttpMethod.POST],robots);
+        route('/api/matches/{matchId}',[api.HttpMethod.POST],robots);
+        route('/api/matches/{matchId}/join',[api.HttpMethod.POST],robots);
+        route('/api/matches/{matchId}/join/{peerId}',[api.HttpMethod.GET],robots);
         route('/api/seasons',[api.HttpMethod.GET],seasons);route('/api/seasons/{seasonId}',[api.HttpMethod.GET],seasons);
         new cdk.CfnOutput(this,'ApiUrl',{value:this.httpApi.apiEndpoint});
         new cdk.CfnOutput(this,'DataTableName',{value:data.tableName});

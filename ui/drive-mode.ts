@@ -1,8 +1,8 @@
 import {DT} from '../contracts/model';
 
-export type DriveMode='practice'|'match';
+export type DriveMode='practice'|'match'|'multiplayer';
 export const matchTicks=Math.round(150/DT);
-export const runTicks=(mode:DriveMode)=>mode==='match'?matchTicks:Number.MAX_SAFE_INTEGER;
+export const runTicks=(mode:DriveMode)=>mode==='practice'?Number.MAX_SAFE_INTEGER:matchTicks;
 
 export const COUNTDOWN_SECONDS=3;
 /** Counts 3, 2, 1 once a second, then calls done. Cancelling or restarting drops the earlier count. */

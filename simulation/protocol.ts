@@ -1,5 +1,20 @@
 import type { RobotDocument, Vec3 } from '../contracts/model';
 import type { Token, EdgeMetric } from './graph';
+import type { AllianceScores, Entrant } from '../contracts/match';
+/** One robot in a match, as every player sees it. */
+export interface RobotFrame {
+    pose: {x: number; y: number; yaw: number};
+    subsystems: import('./states').ActiveGeometry[];
+    // Pieces stored in each subsystem.
+    fills: Record<string, number>;
+    pickups: number;
+    scored: number;
+    // Heading the drivetrain is turning to while it aims itself.
+    aim?: number;
+    // The newest network input in use and the ticks it has been applied for.
+    ack: number;
+    age: number;
+}
 export interface Controls {
     x: number;
     y: number;
@@ -54,17 +69,25 @@ export interface Snapshot {
     recording: InputFrame[];
     recordingOffset?: number;
     slow: boolean;
+    // Matches with several robots only.
+    robots?: RobotFrame[];
+    scores?: AllianceScores;
+    fills?: Record<string, number>;
 }
 export type ToWorker = {
     type: 'init';
     document: RobotDocument;
     replay?: InputFrame[];
     endTick?: number;
+    entrants?: Entrant[];
 } | {
     type: 'play' | 'pause' | 'step' | 'reset';
 } | {
     type: 'controls';
     controls: Controls;
+    // Which robot in a match, and the sender's own numbering for its input.
+    robot?: number;
+    seq?: number;
 };
 export type FromWorker = {
     type: 'snapshot';

@@ -2,6 +2,7 @@ import {FACES,type Vec3} from '../contracts/model';
 import type {FieldConfiguration,ScoringElement,ScoringSurface} from '../contracts/field';
 import {orientation,rotate3,inverse,type Quat} from '../contracts/geometry';
 import type {ScoringTarget} from '../contracts/targeting';
+import type {Alliance} from '../contracts/match';
 export interface ScoringPlane {element:ScoringElement;surface:ScoringSurface;position:Vec3;size:Vec3;rotation:Quat;axis:number;localPlane:number;radius:number}
 export type ReceiveResult={kind:'accepted'|'full'|'incompatible';element:ScoringElement}|{kind:'none'|'already-scored'};
 export function scoringPlanes(element:ScoringElement):ScoringPlane[] {
@@ -54,10 +55,11 @@ export class FieldEngine {
   }
   return rejected;
  }
- releases(tick:number,robot:Vec3) {
+ /** Human players only feed robots of their own alliance; outside a match any robot will do. */
+ releases(tick:number,robots:readonly {x:number;y:number;alliance?:Alliance}[]) {
   return this.configuration.sources.filter(source=>{
    if(!source.enabled||tick<(this.nextRelease.get(source.id) ?? 1))return false;
-   if(source.mode==='proximity'&&Math.hypot(robot[0]-source.position[0],robot[1]-source.position[1])>source.proximity)return false;
+   if(source.mode==='proximity'&&!robots.some(r=>(!r.alliance||(r.alliance==='blue')===(source.position[0]<0))&&Math.hypot(r.x-source.position[0],r.y-source.position[1])<=source.proximity))return false;
    this.nextRelease.set(source.id,tick+Math.max(1,Math.ceil(source.cooldown*120)));return true;
   });
  }

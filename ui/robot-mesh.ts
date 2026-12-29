@@ -13,13 +13,13 @@ export function box(x: number, y: number, z: number, sx: number, sy: number, sz:
     return m;
 }
 
-export function addChassis(d:RobotDocument, parent:THREE.Group) {
+export function addChassis(d:RobotDocument, parent:THREE.Group, bumper=0x4581a3) {
     const b = d.basics;
     box(0, 0, b.height / 2, b.length, b.width, b.height, 0x263b50, parent);
     for (const y of [-1, 1])
-        box(0, y * (b.width / 2 + .035), .15, b.length + .08, .09, .18, 0x4581a3, parent);
+        box(0, y * (b.width / 2 + .035), .15, b.length + .08, .09, .18, bumper, parent);
     for (const x of [-1, 1])
-        box(x * (b.length / 2 + .035), 0, .15, .09, b.width + .08, .18, 0x4581a3, parent);
+        box(x * (b.length / 2 + .035), 0, .15, .09, b.width + .08, .18, bumper, parent);
     for (const x of [-1, 1])
         for (const y of [-1, 1]) {
             const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.0508, .0508, .065, 16), new THREE.MeshStandardMaterial({ color: 0x101820, roughness: .9 }));

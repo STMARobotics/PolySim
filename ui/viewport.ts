@@ -13,7 +13,10 @@ import {seasonFor} from '../seasons/registry';
 import {scoringPlanes} from '../simulation/field';
 import type { Snapshot } from '../simulation/protocol';
 import { RenderProfile } from './render-profile';
-import { RenderFrames, blendYaw, blendSubsystemYaw } from './render-frames';
+import { RenderFrames, PLAYBACK_DELAY, blendParts, blendYaw } from './render-frames';
+import {OtherRobots,ALLIANCE_COLORS} from './other-robots';
+import type {Entrant} from '../contracts/match';
+import {startPose} from '../simulation/runtime';
 import {pieceGeometry} from './piece-geometry';
 import {instancedBoxes} from './instanced-boxes';
 import {orientation} from '../contracts/geometry';
@@ -48,6 +51,10 @@ export class Viewport {
     private arcs = new Map<string,THREE.LineSegments>();
     private arcKey='';
     private frameGeometry?:Snapshot['subsystems'];
+    private seat?:Entrant;
+    private others?:OtherRobots;
+    /** In a match on another computer, says each display frame where to draw this player's robot. */
+    livePose?:(now:number)=>{x:number;y:number;yaw:number}|undefined;
     private document?: RobotDocument;
     private selected = '';
     private actionHighlight?:THREE.Mesh;
@@ -278,7 +285,7 @@ export class Viewport {
         const grid=new THREE.GridHelper(season.length,36,0x4b6c92,0x2b455f);grid.rotation.x=Math.PI/2;grid.position.z=.006;grid.scale.z=season.width/season.length;this.fieldVisual.add(grid);
         for(const [id,mesh] of this.pieceMeshes){this.balls.remove(mesh);mesh.geometry.dispose();(mesh.material as THREE.Material).dispose();mesh.dispose();}this.pieceMeshes.clear();
         for(const type of season.pieceTypes){const mesh=new THREE.InstancedMesh(pieceGeometry(type),new THREE.MeshStandardMaterial({color:type.color,roughness:.7}),256);mesh.castShadow=true;mesh.frustumCulled=false;mesh.count=0;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);this.pieceMeshes.set(type.id,mesh);this.balls.add(mesh);}
-        this.driverEye.set(...stationCameraPosition(this.station,season.length,season.width));
+        this.placeEye();
     }
     setFieldEditing(on:boolean){
         if(on===this.fieldEditing)return;
@@ -336,7 +343,7 @@ export class Viewport {
         this.fillUniforms.clear();
         this.fillCaps.clear();
         this.selection = undefined;
-        addChassis(d,this.blocks);
+        addChassis(d,this.blocks,this.seat&&ALLIANCE_COLORS[this.seat.alliance]);
         for (const s of d.subsystems) {
             const fill = { value: 0 };
             this.fillUniforms.set(s.id, fill);
@@ -388,10 +395,26 @@ export class Viewport {
     }
     resetPose() {
         this.frames.clear();
-        this.robot.position.set(seasonFor(this.document?.seasonId ?? 'practice-balls').start[0], seasonFor(this.document?.seasonId ?? 'practice-balls').start[1], 0);
-        this.robot.rotation.z = 0;
+        const start=startPose(seasonFor(this.document?.seasonId ?? 'practice-balls'),this.seat);
+        this.robot.position.set(start.x, start.y, 0);
+        this.robot.rotation.z = start.yaw;
         this.updatePieces(seasonFor(this.document?.seasonId ?? 'practice-balls').pieces.map(p => ({ id:p.id,type:p.type,position:p.position,rotation:[0,0,0,1] as [number,number,number,number] })));
         this.frameGeometry=undefined;this.arcKey='';this.previewArc();
+    }
+    /** Shows every robot in a match from this player's station, or goes back to one robot. */
+    setMatch(entrants?:readonly Entrant[],me=0,remote=false) {
+        this.others?.dispose();this.others=undefined;
+        this.seat=entrants?.[me];
+        this.frames.delay=remote?85:PLAYBACK_DELAY;
+        if(entrants){this.others=new OtherRobots(entrants,me);this.scene.add(this.others.group);}
+        if(this.seat)this.setDocument(this.seat.document,'');
+        if(this.driver){this.setDriveView(true,this.seat?.station ?? this.station);this.camera.position.copy(this.driverEye);this.driverView=FORWARD;this.aimDriver(1);}
+    }
+    // Red drives from the opposite wall, looking back down the field.
+    private get side(){return this.seat?.alliance==='red'?-1:1;}
+    private placeEye() {
+        const season=seasonFor(this.document?.seasonId ?? 'practice-balls'),[x,y,z]=stationCameraPosition(this.station,season.length,season.width);
+        this.driverEye.set(x*this.side,y*this.side,z);
     }
     update(s: Snapshot) {
         this.frames.push(s, performance.now());
@@ -399,7 +422,7 @@ export class Viewport {
         const counts = new Map<string, number>();
         for (const token of s.tokens) counts.set(token.owner, (counts.get(token.owner) ?? 0) + 1);
         for (const block of this.document?.subsystems ?? []) {
-            const uniform = this.fillUniforms.get(block.id), fraction = inventoryFraction((counts.get(block.id) ?? 0), s.subsystems?.find(g=>g.id===block.id)?.capacity ?? block.capacity);
+            const uniform = this.fillUniforms.get(block.id), fraction = inventoryFraction((s.fills?.[block.id] ?? counts.get(block.id) ?? 0), s.subsystems?.find(g=>g.id===block.id)?.capacity ?? block.capacity);
             if (uniform)
                 uniform.value = fraction;
             const cap = this.fillCaps.get(block.id);
@@ -458,9 +481,10 @@ export class Viewport {
     private aimDriver(factor: number) {
         if (!(this.camera instanceof THREE.PerspectiveCamera) || !this.document) return;
         const { x, y, z } = this.camera.position, extent = robotExtent(this.document.basics, this.frameGeometry ?? this.document.subsystems);
-        this.driverView = trackRobot(this.driverView, [x, y, z], [this.robot.position.x, this.robot.position.y], extent, this.camera.fov, this.camera.aspect, factor);
+        const side = this.side;
+        this.driverView = trackRobot(this.driverView, [x * side, y * side, z], [this.robot.position.x * side, this.robot.position.y * side], extent, this.camera.fov, this.camera.aspect, factor);
         const { yaw, pitch } = this.driverView;
-        this.aim.set(x + Math.cos(pitch) * Math.cos(yaw), y + Math.cos(pitch) * Math.sin(yaw), z + Math.sin(pitch));
+        this.aim.set(x + side * Math.cos(pitch) * Math.cos(yaw), y + side * Math.cos(pitch) * Math.sin(yaw), z + Math.sin(pitch));
         this.camera.lookAt(this.aim);
     }
     setDriveView(on: boolean, station: DriverStation = 2) {
@@ -483,7 +507,7 @@ export class Viewport {
         this.station = station;
         this.driver = on;
 
-        this.driverEye.set(...stationCameraPosition(station,seasonFor(this.document?.seasonId ?? 'practice-balls').length,seasonFor(this.document?.seasonId ?? 'practice-balls').width));
+        this.placeEye();
         if (entering) {
             this.camera.position.copy(this.driverEye);
         }
@@ -501,13 +525,12 @@ export class Viewport {
         const frame = this.frames.current, previous = this.frames.previous;
         if (!frame || !previous) return;
         const alpha = this.frames.alpha;
-        this.robot.position.set(previous.pose.x + (frame.pose.x - previous.pose.x) * alpha, previous.pose.y + (frame.pose.y - previous.pose.y) * alpha, 0);
-        this.robot.rotation.z = blendYaw(previous.pose.yaw, frame.pose.yaw, alpha);
+        const live = this.livePose?.(now);
+        this.robot.position.set(live?.x ?? previous.pose.x + (frame.pose.x - previous.pose.x) * alpha, live?.y ?? previous.pose.y + (frame.pose.y - previous.pose.y) * alpha, 0);
+        this.robot.rotation.z = live?.yaw ?? blendYaw(previous.pose.yaw, frame.pose.yaw, alpha);
+        if (frame.robots) this.others?.update(previous.robots ?? frame.robots, frame.robots, alpha);
         if(frame.subsystems) {
-            this.frameGeometry=frame.subsystems.map(g=>{
-                const from=previous.subsystems?.find(s=>s.id===g.id) ?? g;
-                return {...g,position:g.position.map((v,i)=>from.position[i]+(v-from.position[i])*alpha) as Vec3,size:g.size.map((v,i)=>from.size[i]+(v-from.size[i])*alpha) as Vec3,yaw:blendSubsystemYaw(from.yaw,g.yaw,alpha,this.document?.subsystems.find(s=>s.id===g.id),g.stateId),pitch:blendYaw(from.pitch,g.pitch,alpha),roll:blendYaw(from.roll,g.roll,alpha)};
-            });
+            this.frameGeometry=blendParts(previous.subsystems,frame.subsystems,alpha,this.document);
             for(const g of this.frameGeometry) {
                 const mesh=this.meshes.get(g.id);if(!mesh)continue;
                 mesh.position.set(...g.position);const base=mesh.userData.baseSize as Vec3;mesh.scale.set(g.size[0]/base[0],g.size[1]/base[1],g.size[2]/base[2]);mesh.rotation.set(g.roll,g.pitch,g.yaw,'ZYX');

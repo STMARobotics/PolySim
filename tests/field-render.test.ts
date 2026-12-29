@@ -9,7 +9,7 @@ test('fixed field geometry stays outside the editable maps while scoring and sou
  const d=createSeasonRobot('reefscape-2025'),goal=d.field!.scoringElements[0];
  const prototype=Viewport.prototype as any;
  let attached:THREE.Mesh|undefined;
- const state:any={document:d,scene:new THREE.Scene(),fieldVisual:new THREE.Group(),scoringVisual:new THREE.Group(),fieldMeshes:new Map(),fieldFills:new Map(),pieceMeshes:new Map(),balls:new THREE.Group(),driverEye:new THREE.Vector3(),station:2,fieldSeason:'',fieldEditing:true,selected:goal.id,transform:{attach:(mesh:THREE.Mesh)=>{attached=mesh;}},disposeGroup:prototype.disposeGroup,box:prototype.box};
+ const state:any={document:d,scene:new THREE.Scene(),fieldVisual:new THREE.Group(),scoringVisual:new THREE.Group(),fieldMeshes:new Map(),fieldFills:new Map(),pieceMeshes:new Map(),balls:new THREE.Group(),placeEye(){},driverEye:new THREE.Vector3(),station:2,fieldSeason:'',fieldEditing:true,selected:goal.id,transform:{attach:(mesh:THREE.Mesh)=>{attached=mesh;}},disposeGroup:prototype.disposeGroup,box:prototype.box};
  prototype.makeField.call(state);prototype.renderScoring.call(state);
  try {
   assert.equal(state.pieceMeshes.size,2);assert.equal(state.fieldMeshes.size,88);assert.equal(state.fieldVisual.parent,state.scene);assert.equal(state.scoringVisual.parent,state.scene);
@@ -28,7 +28,7 @@ test('fixed field geometry stays outside the editable maps while scoring and sou
 
 test('outside Field editing the whole field and its receivers take a handful of draw calls and keep their fills',()=>{
  const d=createSeasonRobot('reefscape-2025'),goal=d.field!.scoringElements[5],season=seasonFor(d.seasonId),prototype=Viewport.prototype as any;
- const state:any={document:d,scene:new THREE.Scene(),fieldVisual:new THREE.Group(),scoringVisual:new THREE.Group(),fieldMeshes:new Map(),fieldFills:new Map(),pieceMeshes:new Map(),balls:new THREE.Group(),driverEye:new THREE.Vector3(),station:2,fieldSeason:'',fieldEditing:false,selected:'',disposeGroup:prototype.disposeGroup};
+ const state:any={document:d,scene:new THREE.Scene(),fieldVisual:new THREE.Group(),scoringVisual:new THREE.Group(),fieldMeshes:new Map(),fieldFills:new Map(),pieceMeshes:new Map(),balls:new THREE.Group(),placeEye(){},driverEye:new THREE.Vector3(),station:2,fieldSeason:'',fieldEditing:false,selected:'',disposeGroup:prototype.disposeGroup};
  prototype.makeField.call(state);prototype.renderScoring.call(state);
  try{
   let draws=0;for(const root of [state.fieldVisual,state.scoringVisual])root.traverseVisible((o:any)=>{if(o.geometry)draws++;});assert.ok(draws<=4,String(draws));

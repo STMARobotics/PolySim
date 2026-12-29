@@ -80,9 +80,9 @@ test('rotated scoring surfaces are placed on their prism faces and score only on
 
 test('human-player releases obey proximity, repeat interval, continuous mode and disabled settings',()=>{
  const source={id:'source',name:'Source',position:[0,0,1] as Vec3,velocity:[0,0,-1] as Vec3,pieceType:'coral',enabled:true,mode:'proximity' as const,proximity:1,cooldown:.1};
- const f=new FieldEngine({scoringElements:[],sources:[source]});assert.equal(f.releases(1,[2,0,0]).length,0);assert.equal(f.releases(2,[.9,0,0]).length,1);assert.equal(f.releases(13,[0,0,0]).length,0);assert.equal(f.releases(14,[0,0,0]).length,1);
- const continuous=new FieldEngine({scoringElements:[],sources:[{...source,mode:'continuous'}]});assert.equal(continuous.releases(1,[20,20,0]).length,1);assert.equal(continuous.releases(12,[20,20,0]).length,0);assert.equal(continuous.releases(13,[20,20,0]).length,1);
- const disabled=new FieldEngine({scoringElements:[],sources:[{...source,enabled:false}]});assert.equal(disabled.releases(100,[0,0,0]).length,0);
+ const f=new FieldEngine({scoringElements:[],sources:[source]});assert.equal(f.releases(1,[{x:2,y:0}]).length,0);assert.equal(f.releases(2,[{x:.9,y:0}]).length,1);assert.equal(f.releases(13,[{x:0,y:0}]).length,0);assert.equal(f.releases(14,[{x:0,y:0}]).length,1);
+ const continuous=new FieldEngine({scoringElements:[],sources:[{...source,mode:'continuous'}]});assert.equal(continuous.releases(1,[{x:20,y:20}]).length,1);assert.equal(continuous.releases(12,[{x:20,y:20}]).length,0);assert.equal(continuous.releases(13,[{x:20,y:20}]).length,1);
+ const disabled=new FieldEngine({scoringElements:[],sources:[{...source,enabled:false}]});assert.equal(disabled.releases(100,[{x:0,y:0}]).length,0);
 });
 
 test('physical human-player releases carry type and repeat with unique IDs',()=>{

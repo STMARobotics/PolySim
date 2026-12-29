@@ -42,6 +42,10 @@ Coral-to-Coral collision previously expanded into thousands of thin-wall part pa
 
 Run `npm run benchmark:piles` for crowded 18/36-piece contact cases. The reproduced 18-Coral pile dropped from roughly 641 ms to 3 ms per simulation tick locally. These are CPU physics timings, not browser FPS. A deliberately congested 36-Coral case remains more demanding than mixed pieces; see [performance methodology and limitations](docs/PILE-PERFORMANCE.md).
 
+## Multiplayer
+
+Drive → **Multiplayer** lists hosted matches and lets you host one, for up to 3v3 with red and blue scores. The host’s browser runs the match and players connect to it directly, so it adds almost no server cost. It needs the hosted site; `npm run multiplayer:local` tries it on one computer. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+
 ## Hosted backend
 
 Deployment target: **https://polysim.7028robotics.com**, AWS account **738044534240**, backend region **us-east-2**, CloudFront certificate region **us-east-1**. This matches FMEA's public deployment coordinates and reuses its OAuth client and `/polysim/google-client-secret` SecureString. PolySim has independent stacks, tables, sessions and frontend storage.

@@ -1,5 +1,6 @@
 import { RAPIER, Simulation } from './runtime';
 import { DT, type RobotDocument } from '../contracts/model';
+import type { Entrant } from '../contracts/match';
 import type { Controls, InputFrame, PhysicsTiming, ToWorker, FromWorker } from './protocol';
 // Falling behind slows the run down instead of building a backlog that later
 // arrives as a burst. Every tick still runs, so replays stay deterministic.
@@ -9,7 +10,7 @@ export function createSimulationHost(send: (message: FromWorker) => void, tickBu
     let disposed = false;
     let sentRecording = 0;
     let sim: Simulation | undefined, document: RobotDocument, replay: InputFrame[] | undefined;
-    let running = false, endTick = 14400, controls: Controls = { x: 0, y: 0, turn: 0, held: [] }, last = performance.now(), accumulator = 0, lastPublish = 0, slowUntil = 0;
+    let running = false, endTick = 14400, controls: Controls = { x: 0, y: 0, turn: 0, held: [] }, entrants: Entrant[] | undefined, others: (Controls | undefined)[] = [], last = performance.now(), accumulator = 0, lastPublish = 0, slowUntil = 0;
     let windowStart = last, ticks = 0, tickTotal = 0, tickMax = 0, stallMax = 0, idleSince = last, timing: PhysicsTiming | undefined;
     const measure = (now: number) => {
         stallMax = Math.max(stallMax, now - idleSince);
@@ -41,8 +42,11 @@ export function createSimulationHost(send: (message: FromWorker) => void, tickBu
                 document = data.document;
                 replay = data.replay;
                 endTick = data.endTick ?? 14400;
+                entrants = data.entrants;
+                others = [];
                 sim?.free();
-                sim = new Simulation(document, replay);
+                sim = undefined;
+                sim = new Simulation(document, replay, entrants);
                 sentRecording = 0;
                 accumulator = 0;
                 controls = { x: 0, y: 0, turn: 0, held: [] };
@@ -51,8 +55,10 @@ export function createSimulationHost(send: (message: FromWorker) => void, tickBu
             }
             if (data.type === 'reset' && document) {
                 running = false;
+                others = [];
                 sim?.free();
-                sim = new Simulation(document, replay);
+                sim = undefined;
+                sim = new Simulation(document, replay, entrants);
                 sentRecording = 0;
                 accumulator = 0;
                 publish();
@@ -74,8 +80,12 @@ export function createSimulationHost(send: (message: FromWorker) => void, tickBu
                 sim.step(controls);
                 publish();
             }
-            if (data.type === 'controls')
-                controls = data.controls;
+            if (data.type === 'controls') {
+                if (data.robot) others[data.robot] = data.controls;
+                else controls = data.controls;
+                const robot = sim?.robots[data.robot ?? 0];
+                if (robot && data.seq !== undefined) { robot.ack = data.seq; robot.age = 0; }
+            }
         }
         catch (e) {
             running = false;
@@ -95,7 +105,7 @@ export function createSimulationHost(send: (message: FromWorker) => void, tickBu
                 const deadline = now + tickBudgetMs;
                 while (running && accumulator >= DT && performance.now() < deadline) {
                     const started = performance.now();
-                    sim.step(controls);
+                    sim.step(controls, others);
                     const spent = performance.now() - started;
                     ticks++;
                     tickTotal += spent;

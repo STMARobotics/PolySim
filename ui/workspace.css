@@ -442,3 +442,27 @@ dialog.library-dialog{width:1440px;max-width:94vw;height:88vh;max-height:94vh}
 .graph-node.any-state>rect:first-of-type{stroke-dasharray:6 4}
 .match-countdown{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;font-family:Geo,sans-serif;font-size:min(38vh,260px);line-height:1;color:#ffe044;text-shadow:0 4px 0 #0d1729,0 0 32px #0d1729}
 .match-countdown.hidden{display:none}
+
+.multiplayer{position:absolute;inset:0;margin:auto;width:min(620px,calc(100% - 24px));height:fit-content;max-height:calc(100% - 24px);overflow:auto;padding:18px 20px;background:#122640f7;border:1px solid #3c679d;border-top:3px solid #ffe044;border-radius:3px;line-height:1.35}
+.multiplayer.hidden,.multiplayer .hidden,.mp-tools.hidden{display:none}
+.multiplayer h2{margin:0;font-size:20px}.multiplayer h3{margin:0 0 8px;font-size:14px}.multiplayer p{margin:12px 0 0;color:#b8d3ff}
+.multiplayer button:disabled{cursor:default}
+.multiplayer .mp-robot{margin:0 0 16px}
+.mp-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.multiplayer .mp-error{color:#ffb3bb}
+.mp-list{list-style:none;margin:14px 0 0;padding:0}
+.mp-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #294a79}
+.mp-list small,.mp-seat small{display:block;margin-top:3px;color:#b8d3ff}
+.mp-alliances{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+.mp-seat{display:block;width:100%;margin-bottom:7px;padding:8px 11px;text-align:left;background:#0d1b30;border:1px solid #35557f;border-left:4px solid var(--alliance);opacity:1!important;overflow-wrap:anywhere}
+.mp-seat.mine{border-color:#ffe044;border-left-color:var(--alliance)}
+.mp-blue{--alliance:#2f7df0}.mp-red{--alliance:#e23b4e}
+.mp-start{width:100%;margin-top:8px;padding:10px;font-size:15px}
+.mp-score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
+.mp-score>div{padding:10px;text-align:center;background:var(--alliance)}.mp-score strong{display:block;font-size:44px;line-height:1.1;color:#fff}
+.multiplayer table{width:100%;border-collapse:collapse}.multiplayer th,.multiplayer td{padding:6px 8px;text-align:left}.multiplayer tbody td:first-child{border-left:4px solid var(--alliance)}
+.alliance-score{display:none}
+[data-drive=multiplayer] .solo-score{display:none}[data-drive=multiplayer] .alliance-score{display:block}
+.runtime-hud .hud-blue strong{color:#7db5ff}.runtime-hud .hud-red strong{color:#ff8a97}
+#app .workspace[data-drive=multiplayer] .station-tools,#app .workspace[data-drive=multiplayer] .restart-drive{display:none!important}
+@media(max-width:520px){.mp-alliances{gap:8px}.multiplayer{padding:12px}}

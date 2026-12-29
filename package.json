@@ -17,6 +17,7 @@
     "dev:offline": "vite --mode offline --host 127.0.0.1",
     "build:offline": "tsc --noEmit && vite build --mode offline",
     "service:local": "node --env-file-if-exists=service/.env --import tsx service/local-server.ts",
+    "multiplayer:local": "tsx scripts/local-multiplayer.mts",
     "test:backend": "tsx --test service/tests/*.test.ts",
     "test:infra": "tsx --test cdk/tests/*.test.ts",
     "cdk:synth": "cdk synth",
