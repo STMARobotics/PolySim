@@ -5,7 +5,7 @@ import {partsOf,steps,type Check,type Parts,type Place,type Scene,type Spot,type
 export interface TutorialHost extends Omit<Scene,'seen'|'clicked'|'typed'> {
     /** Whether the inspector is showing. */
     readonly inspector:boolean;
-    /** Opens the Library, ready for a new robot in this season. */
+    /** Opens Robots, ready for a new robot in this season. */
     begin():void;
     show(place:Place):void;
     select(id:string):void;
@@ -223,7 +223,7 @@ export class Tutorial {
     private wander(at:Place):Omit<Guide,'lost'>|undefined {
         const checks:Check[]=[];
         const {view,graphMode,inspector}=this.host;
-        if(at==='library')return this.libraryOpen?undefined:{text:'Open the <b>Library</b> to carry on.',checks,show:['#tab-library']};
+        if(at==='library')return this.libraryOpen?undefined:{text:'Open <b>Robots</b> to carry on.',checks,show:['#tab-library']};
         if(this.dialog.open)return {text:'Close this window to carry on with the tutorial.',checks,show:['#modal [data-action="close"]']};
         const wanted=at==='edit'||at==='drive'?at:'graph';
         if(view!==wanted)return {text:`Click <b>${{edit:'Edit',graph:'Graph',drive:'Drive'}[wanted]}</b> to carry on with the tutorial.`,checks,show:['#tab-'+wanted]};

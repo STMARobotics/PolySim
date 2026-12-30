@@ -1,6 +1,8 @@
 import {Multiplayer} from './multiplayer';
 import {DriveGears} from './drive-gear';
-import {confirmAction} from './confirm';
+import {ask,confirmAction} from './confirm';
+import {highScoreOf,noteHighScore,forgetHighScore} from './high-scores';
+import {robotTable,nextSort,type RobotRow,type Sort,type SortKey} from './robot-list';
 import {Countdown,matchClock,runTicks,type DriveMode} from './drive-mode';
 import {drives,gears,gearFor,type Gear} from '../contracts/drivetrain';
 import {ensureField} from '../contracts/field-validation';
@@ -15,15 +17,15 @@ import {ANY_STATE,stateNodeName,ensureStates,syncDefaults,previewDocument,addSta
 import './style.css';
 import './workspace.css';
 import {Tutorial} from './tutorial/tutorial';
-import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, id, nodeName, parseDocument, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
+import { clone, createAction, DT, ENGINE_VERSION, syncSurfaceLinks, surfaceForEdge, FACES, id, nodeName, ticksFor, validConnection, validate, type Face, type RobotDocument, type Surface, type Vec3 } from '../contracts/model';
 import { practice, sampleRobot } from '../seasons/practice';
 import type { Controls, FromWorker, Snapshot, ToWorker, InputFrame } from '../simulation/protocol';
 import {robotPreview} from './robot-preview';
 import { Viewport } from './viewport';
 import { esc, GraphView } from './graph-view';
 import { stateGraph } from './graph-model';
-import { download, readDraft, readRobots, readRuns, saveDraft, saveRobot, saveRun, removeRobot, type SavedRun, readCloudRevisions, writeCloudRevision, removeCloudRevision } from './storage';
-import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, saveShared, sharedRevision, signedInUser, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
+import { download, draftUnsaved, readDraft, readRobots, readRuns, saveDraft, saveHighScore, saveRobot, saveRun, removeRobot, type SavedRun, readCloudRevisions, writeCloudRevision, removeCloudRevision } from './storage';
+import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, saveShared, sharedRevision, signedInUser, submitScore, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
 import { metricsCSV } from './report';
 import { normalizeBinding, bindingLabel } from '../contracts/bindings';
 import { placeNodes } from './editor-model';
@@ -33,7 +35,7 @@ import { displayValue, storedValue, displayIssue, propertyStep, inchProperty, in
 import { keyboardDrive, gamepadControls, gamepadHeldBindings, driveBindings } from './drive-controls';
 if (cloudEnabled()) for (const [id, revision] of Object.entries(readCloudRevisions())) trackRevision(id, revision);
 const canEditField=()=>signedInUser()?.email.toLowerCase()==='zack.osowski@stmarobotics.org';
-let saving = false;
+let saving: Promise<boolean> | undefined;
 let doc = snapDocumentInches(ensureStates(readDraft() ?? createSeasonRobot('reefscape-2025'))), selected = doc.id, selectedFace: Face = '+X';
 placeNodes(doc);
 let mode: 'edit' | 'running' | 'paused' = 'edit', snapshot: Snapshot | undefined, workerReady = false, pendingPlay = false, isReplay = false;
@@ -53,25 +55,27 @@ let capturingBinding: {
 let simulating = '';
 const GUIDES='polysim.guides';
 let guides = (() => { try { return localStorage.getItem(GUIDES) === 'on'; } catch { return false; } })();
-let undo: RobotDocument[] = [], redo: RobotDocument[] = [], dirty = false, drawing = false, lastUI = 0;
+let undo: RobotDocument[] = [], redo: RobotDocument[] = [], dirty = draftUnsaved(doc.id), drawing = false, lastUI = 0;
 let driveMode:DriveMode='practice';
 const driveGears=new DriveGears();
 let activeRunId = id(), runDocument: RobotDocument | undefined, runGear: Gear | undefined, runLimit = runTicks(driveMode), toastTimer: ReturnType<typeof setTimeout>, keys = new Set<string>(), virtual = new Set<string>();
+// The match whose score was already sent.
+let scoredRun='';
 const matchFinished=()=>driveMode==='match'&&!isReplay&&!pendingPlay&&!!snapshot&&snapshot.tick>=runLimit;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const button = (action: string, text: string, cls = '', title = '') => `<button data-action="${action}" class="${cls}" ${title ? `title="${esc(title)}"` : ''}>${text}</button>`;
 root.innerHTML = `
   <header class="appbar compact-header">
-    <button class="brand" data-action="library" title="Robot library"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z" fill="#f34855"/><path d="M2 10 16 18 16 30 2 22Z" fill="#ffcf32"/><path d="M16 18 30 10 30 22 16 30Z" fill="#368cff"/></svg>PolySim</button>
+    <button class="brand" data-action="library" title="Robots"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 30 10 16 18 2 10Z" fill="#f34855"/><path d="M2 10 16 18 16 30 2 22Z" fill="#ffcf32"/><path d="M16 18 30 10 30 22 16 30Z" fill="#368cff"/></svg>PolySim</button>
     <span id="save-status" class="save-status"></span>
     <div class="project-actions">${button('undo', '↶', 'icon-button', 'Undo (Ctrl+Z)')}${button('redo', '↷', 'icon-button', 'Redo (Ctrl+Shift+Z)')}${button('save', 'Save', 'secondary')}${cloudEnabled() ? button('signout', 'Sign out', 'text-button account-signout', signedInUser()!.email) : ''}</div>
   </header>
-  <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Library</button></nav>
+  <nav class="workspace-nav" aria-label="Workspace views" role="tablist"><h1 id="robot-title"></h1>${([['edit', 'Edit'], ['graph', 'Graph'], ['drive', 'Drive']] as const).map(([v, label]) => `<button role="tab" id="tab-${v}" aria-selected="${v === 'edit'}" aria-controls="workspace" data-action="workspace:${v}">${label}</button>`).join('')}<button role="tab" id="tab-library" aria-selected="false" aria-controls="modal" data-action="library">Robots</button></nav>
   <main class="workspace" id="workspace" data-view="edit" data-properties="visible">
-    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools"><div class="transform-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div>${button('guides','Guides','text-button guides-toggle','Show scoring heights and size limits around the robot')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,drives[g].reduction+':1')).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
+    <section class="stage" aria-label="3D editor"><div class="viewport-toolbar"><div class="edit-tools"><div class="transform-tools">${button('transform:translate', 'Move', 'text-button active', 'Drag the X, Y or Z handles')}${button('transform:scale', 'Resize', 'text-button', 'Drag the X, Y or Z handles')}${button('transform:rotate','Rotate','text-button','Drag a ring to rotate around that axis')}</div>${button('guides','Guides','text-button guides-toggle','Show scoring heights and size limits around the robot')}</div><div class="station-tools" role="group" aria-label="Driver station"><span>Station</span>${([1, 2, 3] as const).map(n => `<button data-action="station:${n}" aria-label="Driver station ${n}" aria-pressed="${n === 2}">${n}</button>`).join('')}</div><div class="gear-tools" role="group" aria-label="Gear ratio for this drive"><span>Gear ratio</span>${gears.map(g=>button('gear:'+g,g)).join('')}</div>${button('restart-drive','Restart','text-button restart-drive')}<div class="drive-modes" role="group" aria-label="Drive mode">${button('drive:practice','Practice','text-button','Unlimited time')}${button('drive:match','Match','text-button','Start a 2:30 timed match')}${button('drive:multiplayer','Multiplayer','text-button','Play up to 3v3 with your team')}</div><div class="best-score"><span>High score</span><span id="best-score"></span></div><div class="mp-tools hidden" id="mp-tools"></div><span id="field-selection" class="selection-name"></span><button id="properties-show" class="secondary hidden" data-action="properties:show" aria-controls="properties-pane" aria-expanded="true">Inspector</button></div><div id="viewport"><div class="viewport-caption"><span class="view-tag" id="mode-tag">Edit</span></div><div class="runtime-hud" id="runtime-hud"><div id="match-clock"><small>Time left</small><strong id="hud-time" role="timer">2:30</strong></div><div><small>Pickups</small><strong id="hud-pickups">0</strong></div><div class="solo-score"><small>Score</small><strong id="hud-score">0</strong></div><div class="alliance-score hud-blue"><small>Blue</small><strong id="hud-blue">0</strong></div><div class="alliance-score hud-red"><small>Red</small><strong id="hud-red">0</strong></div></div><div class="viewport-hint" id="viewport-hint"></div><div id="match-countdown" class="match-countdown hidden" role="timer" aria-live="assertive"></div><div id="high-score" class="high-score hidden" role="status"></div><div id="multiplayer" class="multiplayer hidden" role="region" aria-label="Multiplayer"></div></div><div class="drivebar"><div class="drive-keys" title="WASD: translate. Left/right arrows: rotate."><kbd>WASD</kbd><kbd>←/→</kbd></div><div id="action-controls"></div><span class="drive-note" id="drive-note"></span></div></section>
     <aside class="inspector" id="properties-pane" aria-label="Robot inspector"><section class="robot-section"><div class="panel-title"><div class="inspector-scopes">${button('scope:robot','Robot','scope-tab active')}${canEditField()?button('scope:field','Field','scope-tab'):''}<span id="sub-count" class="count"></span></div><button class="text-button" data-action="properties:hide" aria-controls="properties-pane" aria-expanded="true">Hide</button></div><div class="robot-structure"><button class="robot-row" data-select="robot"><span class="robot-icon">▧</span><strong>Robot Properties</strong></button><div id="tree"></div></div><div class="robot-tools">${button('add', '＋ Subsystem', 'secondary')}${button('duplicate','Duplicate','secondary','Duplicate selected subsystem')}${button('remove-sub','Remove','danger','Remove selected subsystem')}</div></section><div class="panel-title properties-heading"><span>Robot</span></div><div id="inspector"></div></aside>
     <section class="graph-panel" aria-label="Travel Path view"><div class="graph-toolbar"><div class="graph-mode-tabs">${button('graph-mode:travel','Travel Path','text-button active')}${button('graph-mode:states','States','text-button')}</div><div class="graph-actions">${button('graph-fit', 'Fit', 'text-button')}<button class="secondary inspector-show hidden" data-action="properties:show" aria-controls="properties-pane">Inspector</button></div></div><div id="graph"></div></section>
-  </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" popover="manual" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog><input id="file-input" type="file" accept=".json,application/json" hidden />`;
+  </main><footer class="statusbar"><button id="validation-summary" data-action="validation"></button><span id="runtime-status"></span></footer><div id="toast" popover="manual" role="status" aria-live="polite"></div><dialog id="modal"><div id="modal-content"></div></dialog>`;
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const toast = (message: string) => { const el = $('#toast'); if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); /* Above any open dialog. */ } el.textContent = message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); };
 const showCount = (remaining: number) => {
@@ -113,15 +117,16 @@ const modal = (content: string) => {
     if (!d.open)
         d.showModal();
 };
+const dialogOpen = () => !!document.querySelector('dialog[open]');
 const close = () => $('#modal').hasAttribute('open') && $<HTMLDialogElement>('#modal').close();
 const modalHead = (eyebrow: string, title: string) => `<div class="modal-header"><div><div class="eyebrow">${eyebrow}</div><h2>${title}</h2></div>${button('close', '×', 'close-button', 'Close dialog')}</div>`;
 const safeSaveDraft = () => {
     if(!robotEditable)return;
     try {
-        saveDraft(doc);
+        saveDraft(doc, dirty);
     }
     catch {
-        toast('Browser storage is full or unavailable. Export your robot JSON to keep it.');
+        toast('Browser storage is full or unavailable. Save your robot to keep your changes.');
     }
 };
 const commit = (change: (d: RobotDocument) => void) => {
@@ -305,6 +310,7 @@ function openMultiplayer() {
     countdown.cancel();
     if (workerReady || pendingPlay) send({ type: 'pause' });
     driveMode = 'multiplayer';
+    hideHighScore();
     pendingPlay = isReplay = false;
     simulationDirty = true;
     snapshot = undefined;
@@ -355,6 +361,10 @@ worker.onmessage = ({ data }: {
             if (!snapshot.running && mode === 'running' && snapshot.tick > 0) {
                 mode = 'paused';
                 renderShell();
+            }
+            if (matchFinished() && scoredRun !== activeRunId) {
+                scoredRun = activeRunId;
+                void recordScore(runDocument!, runGear!, snapshot.score);
             }
             if (!snapshot.running || performance.now() - lastUI > 100) {
                 lastUI = performance.now();
@@ -415,7 +425,9 @@ function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevisio
     if(view==='drive')resumeDrive();
     graph.fit();
 }
-function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
+function start(replay?: InputFrame[], endTick?: number) {
+    // A match's score goes to the saved robot, so changes that are not saved can only be practiced.
+    if (!replay && driveMode === 'match' && unsaved()) driveMode = 'practice';
     const errors = validate(doc).filter(i => i.level === 'error');
     if (errors.length) {
         setWorkspaceView('edit');
@@ -434,11 +446,12 @@ function start(replay?: InputFrame[], endTick = runTicks(driveMode)) {
     snapshot = undefined;
     runDocument = clone(doc);
     runGear = driveGears.for(doc);
-    runLimit = endTick;
+    runLimit = endTick ?? runTicks(driveMode);
+    hideHighScore();
     drawing = false;
     viewport?.setDrawing(false);
     simulationDirty = false;
-    send({ type: 'init', document: clone(driveGears.apply(doc)), replay, endTick });
+    send({ type: 'init', document: clone(driveGears.apply(doc)), replay, endTick: runLimit });
     render();
     setWorkspaceView('drive');
 }
@@ -470,7 +483,7 @@ function renderShell() {
     const sourceSelected=inspectorScope==='field'&&doc.field!.sources.some(s=>s.id===selected);if(sourceSelected&&transformMode!=='translate'){transformMode='translate';viewport?.setTransformMode('translate');}
     $('#robot-title').textContent = doc.name;
     $('#save-status').textContent = saving ? 'Saving…' : dirty ? (cloudEnabled() ? 'Unsynced' : 'Draft') : cloudEnabled() ? (sharedRevision(doc.id) ? `Saved · rev ${sharedRevision(doc.id)}` : 'Local draft') : 'Saved';
-    $<HTMLButtonElement>('[data-action="save"]').disabled = !robotEditable || mode !== 'edit' || saving;
+    $<HTMLButtonElement>('[data-action="save"]').disabled = !robotEditable || mode !== 'edit' || !!saving;
     $<HTMLButtonElement>('[data-action="undo"]').disabled = !undo.length || mode !== 'edit';
     $<HTMLButtonElement>('[data-action="redo"]').disabled = !redo.length || mode !== 'edit';
     for (const action of ['add', 'transform:translate', 'transform:scale','transform:rotate'])
@@ -484,9 +497,12 @@ function renderShell() {
     $('.gear-tools').classList.toggle('hidden',online&&!multiplayer.choosing);
     $('.gear-tools').querySelectorAll<HTMLElement>('button').forEach((b,i)=>{
         b.setAttribute('aria-pressed',String(gears[i]===driveGears.for(geared)));
-        b.title=`${gears[i]} · ${drives[gears[i]].fps} ft/s${gears[i]===gearFor(geared.basics.reduction)?' · The robot’s own gear ratio':''}`;
+        b.title=`${drives[gears[i]].reduction}:1 · ${drives[gears[i]].fps} ft/s${gears[i]===gearFor(geared.basics.reduction)?' · The robot’s own gear ratio':''}`;
     });
     $('#workspace').dataset.drive=driveMode;
+    const {highScore,highScoreBy,highScoreGear}=highScoreOf(doc.id);
+    $('#best-score').innerHTML=highScore?`<strong>${highScore}</strong> ${highScoreGear} · ${esc(highScoreBy??'')}`:'None yet';
+    $('#best-score').title=highScore?$('#best-score').textContent!:'';
     $('#mp-tools').classList.toggle('hidden',activeView!=='drive'||!multiplayer.playing);
     $('#mp-tools').innerHTML=multiplayer.session?.hosting?button('mp:end','End match','text-button'):button('mp:leave','Leave match','text-button');
     $('#match-clock').classList.toggle('hidden',driveMode==='practice'||isReplay);
@@ -713,48 +729,60 @@ function updateRuntime() {
     $('#runtime-status').classList.toggle('warning-text', !!s?.blocked.length || !!s?.slow);
 }
 function showValidation() { const issues = validate(doc); modal(modalHead('Design check', 'Validation & model scope') + `<div class="modal-body"><div class="notice">Fix errors before driving. Model notes describe the limits of this offline prototype.</div><div class="issue-list">${issues.map(i => `<button class="issue ${i.level}" data-issue="${esc(i.object)}"><span>${i.level === 'error' ? '⚠' : 'ⓘ'}</span><div><strong>${i.level === 'error' ? 'Fix required' : 'Model note'}</strong><p>${esc(displayIssue(i.message))}</p></div></button>`).join('')}</div></div>`); }
-const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robot library</h2><div class="library-header-actions">${button('import','Import','secondary','Import robot JSON')}${button('export','Export','secondary','Export current robot JSON')}${button('tutorial','Tutorial','secondary','Learn PolySim by building a robot step by step')}${button('new','＋ New robot','primary')}${button('close','×','close-button','Close library')}</div></div>`;
+const libraryHeader=()=>`<div class="modal-header library-header"><h2>Robots</h2><div class="library-header-actions">${button('tutorial','Tutorial','secondary','Learn PolySim by building a robot step by step')}${button('new','＋ New robot','primary')}${button('close','×','close-button','Close Robots')}</div></div>`;
 const libraryToolbar=()=>`<div class="library-toolbar"><label class="field"><span>Season</span><select id="new-season" aria-label="Season">${seasons.map(s=>`<option value="${s.id}" ${s.id===librarySeason?'selected':''}>${esc(s.title)}</option>`).join('')}</select></label></div>`;
-const updatedLabel=(date:string)=>esc(new Date(date).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}));
-function libraryCard(r:{id:string;name:string;updated:string},creator:string,editable:boolean,preview:string) {
-    return `<article class="robot-card"><div class="card-preview" data-preview="${esc(r.id)}">${preview}</div><h3>${esc(r.name)}</h3><p class="card-creator">By ${esc(creator)}</p><p class="card-updated">Updated ${updatedLabel(r.updated)}</p><div class="card-footer">${editable?button('edit:'+r.id,'Edit','secondary'):''}${button('open:'+r.id,'Drive','primary')}${button('copy:'+r.id,'Duplicate','text-button')}${editable?button('delete-robot:'+r.id,'Delete','text-button card-delete',`Delete ${r.name}`):''}</div></article>`;
-}
-function showLocalLibrary() {
-    const robots=readRobots().filter(r=>r.document.seasonId===librarySeason);
-    modal(libraryHeader()+`<div class="modal-body">${libraryToolbar()}<div class="library-grid">${robots.map(r=>libraryCard({id:r.document.id,name:r.document.name,updated:r.updated},'You',true,robotPreview(r.document))).join('')}</div>${!robots.length?'<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>':''}</div>`);
-}
-let cloudRows: RobotSummary[] = [], libraryCursor: string|undefined, libraryRequest=0;
+let robotRows:RobotRow[]=[],robotSort:Sort={key:'updated',descending:true},openRobot='',robotsNote='',libraryRequest=0;
 $<HTMLDialogElement>('#modal').addEventListener('close',()=>{libraryRequest++;$('#tab-library').setAttribute('aria-selected','false');document.querySelectorAll<HTMLElement>('[data-action^="workspace:"]').forEach(tab=>tab.setAttribute('aria-selected',String(tab.dataset.action==='workspace:'+activeView)));});
 const previewCache=new Map<string,{revision:number;preview:string}>();
-async function showLibrary(more = false) {
+async function showLibrary() {
     const request=++libraryRequest;
-    if (!cloudEnabled()) { showLocalLibrary(); return; }
-    modal(libraryHeader() + '<div class="modal-body">Loading…</div>');
+    robotRows=[];openRobot='';robotsNote='Loading…';
+    modal(libraryHeader()+`<div class="modal-body">${libraryToolbar()}<div id="robot-list" class="robot-list"></div></div>`);
+    if(!cloudEnabled()) {
+        robotRows=readRobots().filter(r=>r.document.seasonId===librarySeason).map(({document:d,updated,highScore,highScoreBy,highScoreGear})=>({id:d.id,revision:d.revision,name:d.name,creator:'You',updated,subsystems:d.subsystems.length,mine:true,highScore,highScoreBy,highScoreGear}));
+        robotsNote='';drawRobots();return;
+    }
+    drawRobots();
+    const me=signedInUser()!,rows=new Map<string,RobotRow>();let cursor:string|undefined;
     try {
-        const page = await cloudLibrary(more ? libraryCursor : undefined,librarySeason);
+        // Sorting needs every robot. Each page holds 50 and shows as soon as it arrives.
+        do {
+            const page=await cloudLibrary(cursor,librarySeason);
+            if(request!==libraryRequest)return;
+            for(const r of page.items){robotMetadata.set(r.id,r);rows.set(r.id,{id:r.id,revision:r.revision,name:r.name,creator:r.creatorName||(r.createdBy===me.sub?me.name:'Unknown'),updated:r.updated,subsystems:r.subsystems,mine:r.createdBy===me.sub,...highScoreOf(r.id)});}
+            cursor=page.cursor;robotRows=[...rows.values()];robotsNote=cursor?'Loading more…':'';
+            drawRobots();
+        } while(cursor);
+        renderShell();
+    } catch(e) {
         if(request!==libraryRequest)return;
-        cloudRows = more ? [...cloudRows, ...page.items] : page.items;
-        libraryCursor = page.cursor;
-        cloudRows.forEach(r=>robotMetadata.set(r.id,r));
-        await renderSharedLibrary();
-    } catch (e) {if(request===libraryRequest)modal(libraryHeader() + `<div class="modal-body"><p>${esc(e instanceof Error ? e.message : 'Unable to load robots.')}</p>${button('library', 'Retry', 'secondary')}</div>`);}
+        robotsNote=e instanceof Error?e.message:'Unable to load robots.';drawRobots(true);
+    }
 }
-async function renderSharedLibrary() {
-    const request=libraryRequest;
-    modal(libraryHeader() + `<div class="modal-body">${libraryToolbar()}<div class="library-grid">${cloudRows.map(r => libraryCard(r,r.creatorName || (r.createdBy===signedInUser()?.sub?signedInUser()!.name:'Unknown creator'),r.createdBy===signedInUser()?.sub,previewCache.get(r.id)?.revision===r.revision?previewCache.get(r.id)!.preview:'<span>Loading preview…</span>')).join('')}</div>${libraryCursor ? button('library-more', 'Load more', 'secondary') : ''}${!cloudRows.length && !libraryCursor ? '<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>' : ''}</div>`);
-    await Promise.allSettled(cloudRows.map(async r=>{
-        if(previewCache.get(r.id)?.revision===r.revision)return;
-        let preview:string;
-        try{const robot=await cloudRobot(r.id);preview=robotPreview(robot);previewCache.set(r.id,{revision:robot.revision,preview});}
-        catch{preview='<span>Preview unavailable</span>';}
-        if(request!==libraryRequest)return;
-        const target=Array.from(document.querySelectorAll<HTMLElement>('[data-preview]')).find(el=>el.dataset.preview===r.id);
-        if(target)target.innerHTML=preview;
-    }));
+function drawRobots(failed=false) {
+    const list=$('#robot-list'),focused=list.contains(document.activeElement)?document.activeElement!.closest<HTMLElement>('[data-action]')?.dataset.action:undefined;
+    list.innerHTML=(robotRows.length?robotTable(robotRows,robotSort,openRobot,previewCache.get(openRobot)?.preview??'<span>Loading preview…</span>'):'')
+        +(robotsNote?`<p class="library-empty">${esc(robotsNote)}${failed?' '+button('library','Retry','secondary'):''}</p>`:robotRows.length?'':'<p class="library-empty">Create your first robot to get started. New here? Try the Tutorial.</p>');
+    if(!focused)return;
+    const again=Array.from(list.querySelectorAll<HTMLElement>('[data-action]')).find(el=>el.dataset.action===focused);
+    (again?.querySelector<HTMLElement>('.robot-name')??again)?.focus({preventScroll:true});
+}
+/** Only the open robot's picture is drawn, so only its document is fetched. */
+async function showPreview() {
+    const row=robotRows.find(r=>r.id===openRobot);if(!row)return;
+    document.querySelector('.robot-details')?.scrollIntoView({block:'nearest'});
+    if(previewCache.get(row.id)?.revision===row.revision)return;
+    let preview:string;
+    try {
+        const robot=cloudEnabled()?await cloudRobot(row.id):readRobots().find(r=>r.document.id===row.id)!.document;
+        preview=robotPreview(robot);previewCache.set(row.id,{revision:row.revision,preview});
+    } catch {preview='<span>Preview unavailable</span>';}
+    const target=document.querySelector<HTMLElement>('[data-preview]');
+    if(target?.dataset.preview===row.id)target.innerHTML=preview;
 }
 /** Owners only: the server checks too. */
 async function deleteRobot(target: HTMLButtonElement, robotId: string) {
-    const shared=cloudEnabled(),name=(shared?cloudRows.find(r=>r.id===robotId):readRobots().find(r=>r.document.id===robotId)?.document)?.name;
+    const shared=cloudEnabled(),name=robotRows.find(r=>r.id===robotId)?.name;
     if(name===undefined)return;
     if(!await confirmAction(`Delete “${name}”?`,shared?'This deletes the robot and its saved versions for the whole team. You can’t undo it.':'This deletes the robot from this browser. You can’t undo it.','Delete robot'))return;
     target.disabled=true;target.textContent='Deleting…';
@@ -765,15 +793,82 @@ async function deleteRobot(target: HTMLButtonElement, robotId: string) {
         toast(e instanceof ApiError&&e.status<500?e.message:'The robot could not be deleted. Check your connection and try again.');return;
     }
     if(shared)try {removeCloudRevision(robotId);} catch {/* The robot is gone either way. */}
-    previewCache.delete(robotId);cloudRows=cloudRows.filter(r=>r.id!==robotId);
+    else forgetHighScore(robotId);
+    previewCache.delete(robotId);robotRows=robotRows.filter(r=>r.id!==robotId);
     const inLibrary=$<HTMLDialogElement>('#modal').open&&$('#modal').classList.contains('library-dialog');
     if(doc.id===robotId)load(createSeasonRobot(doc.seasonId),true,'edit',inLibrary);
-    if(!inLibrary)return;
-    if(shared)await renderSharedLibrary();else showLocalLibrary();
+    if(inLibrary)drawRobots();
 }
 function rememberRevision(document: RobotDocument) {
     trackRevision(document.id, document.revision);
     try {writeCloudRevision(document.id, document.revision);} catch {toast('Shared save succeeded. Local recovery storage is unavailable.');}
+}
+/** Whether the open robot differs from its saved version, or was never saved. */
+const unsaved = () => robotEditable && (dirty || !(cloudEnabled() ? sharedRevision(doc.id) : readRobots().some(r => r.document.id === doc.id)));
+const askToSave = <T extends string>(answers: Parameters<typeof ask<T>>[2]) => ask('Save your robot?', `“${doc.name}” isn’t saved. Save it to play matches and set a high score.`, answers);
+/** True once the robot is saved. */
+function save() {
+    if (!saving) {
+        saving = (cloudEnabled() ? saveForTeam() : saveHere()).finally(() => { saving = undefined; renderShell(); });
+        renderShell();
+    }
+    return saving;
+}
+async function saveForTeam() {
+    const captured = clone(doc);
+    try {
+        const saved = await saveShared(captured); rememberRevision(saved);
+        if (doc.id === captured.id) {
+            doc.revision = saved.revision;
+            dirty = JSON.stringify({...captured, revision:saved.revision}) !== JSON.stringify(doc);
+            safeSaveDraft();
+        }
+        toast(`Saved shared revision ${saved.revision}.`);
+        return true;
+    } catch (error) {
+        dirty = true;
+        if (error instanceof ApiError && error.status === 409) modal(modalHead('Save conflict', 'Robot changed') + `<div class="modal-body"><p>${esc(error.message)}</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}${button('library','Open Robots','secondary')}</div>`);
+        else if (error instanceof ApiError && error.status === 404) modal(modalHead('Unable to save', 'Robot was deleted') + `<div class="modal-body"><p>This robot was deleted from Robots. Save a copy to keep your version.</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}</div>`);
+        else toast(error instanceof Error ? error.message : 'Save failed. Your local draft is preserved.');
+        return false;
+    }
+}
+async function saveHere() {
+    try {
+        doc.revision++; saveRobot(clone(doc)); dirty = false; safeSaveDraft(); toast('Robot saved in this browser.');
+        return true;
+    } catch {doc.revision--;toast('Could not save: browser storage is full or unavailable.');return false;}
+}
+/** Checks a finished match against the robot's high score, trying again if the connection drops. */
+async function recordScore(robot: RobotDocument, gear: Gear, score: number) {
+    const run = activeRunId, before = highScoreOf(robot.id);
+    let record: boolean;
+    for (let wait = 1000; ; wait *= 3) {
+        try { record = cloudEnabled() ? await submitScore(robot.id, score, gear) : saveHighScore(robot.id, score, gear); break; }
+        catch (e) {
+            if (e instanceof ApiError && e.status < 500 || wait > 9000) {
+                toast(e instanceof ApiError && e.status === 404 ? 'This robot was deleted, so its score can’t be saved.' : `Your score of ${score} couldn’t be checked for a high score.`);
+                return;
+            }
+            await new Promise(done => setTimeout(done, wait));
+        }
+    }
+    renderShell();
+    if (!record) return;
+    if (run !== activeRunId || activeView !== 'drive' || driveMode !== 'match') { toast(`New high score for ${robot.name}: ${score}!`); return; }
+    const confetti = Array.from({ length: 48 }, () => `<i style="--x:${(Math.random() * 100).toFixed(1)}%;--delay:${(Math.random() * 2.5).toFixed(2)}s;--turn:${Math.round(Math.random() * 360)}deg"></i>`).join('');
+    $('#high-score').innerHTML = `<div class="confetti" aria-hidden="true">${confetti}</div><div class="high-score-card">${button('high-score:close', '×', 'close-button', 'Close')}<h2>New high score!</h2><strong>${score}</strong><p>${esc(robot.name)} · ${gear}</p>${before.highScore ? `<p>Beats ${before.highScore} by ${esc(before.highScoreBy ?? '')}</p>` : ''}${button('restart-drive', 'Play again', 'primary')}</div>`;
+    $('#high-score').classList.remove('hidden');
+}
+function hideHighScore() { $('#high-score').classList.add('hidden'); }
+function pauseDrive() {
+    countdown.cancel();
+    keys.clear();
+    virtual.clear();
+    if (mode !== 'running') return;
+    send({ type: 'pause' });
+    mode = 'paused';
+    renderShell();
 }
 const average = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
 function currentRun(): SavedRun | undefined {
@@ -892,14 +987,21 @@ document.addEventListener('click', async e => {
     if(action==='drive:practice'||action==='drive:match'){
         if(activeView!=='drive')return;
         const next=action==='drive:match'?'match':'practice';
-        if(next!==driveMode||isReplay){leaveMultiplayer();driveMode=next;start();}
+        if(next===driveMode&&!isReplay)return;
+        if(next==='match'&&unsaved()) {
+            pauseDrive();
+            const answer=await askToSave([['cancel','Cancel','secondary'],['save','Save and play','primary']]);
+            if(answer!=='save'||!await save()){resumeDrive();return;}
+            if(activeView!=='drive')return;
+        }
+        leaveMultiplayer();driveMode=next;start();
         return;
     }
     if(action.startsWith('gear:')){
         const online=driveMode==='multiplayer',robot=online?multiplayer.picked:doc,gear=action.slice(5) as Gear,own=gearFor(robot.basics.reduction);
         if(activeView!=='drive'||driveGears.for(robot)===gear)return;
         driveGears.set(robot,gear);
-        if(gear!==own)toast(`Driving at ${drives[gear].reduction}:1. The robot itself stays at ${drives[own].reduction}:1.`);
+        if(gear!==own)toast(`Driving in ${gear}. The robot itself stays in ${own}.`);
         if(online){multiplayer.useRobot();renderShell();}else start();
         return;
     }
@@ -923,32 +1025,11 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action === 'save-copy') {
-        close(); doc.id = id(); doc.name += ' copy'; doc.revision = 0; dirty = true; safeSaveDraft(); render();
-        toast('Copy created. Save to add it to the shared library.'); return;
+        close(); doc.id = id(); doc.name += ' copy'; doc.revision = 0; dirty = simulationDirty = true; safeSaveDraft(); render();
+        toast('Copy created. Save it to share it with your team.'); return;
     }
     if (action === 'save') {
-        if (!robotEditable || saving) return;
-        if (cloudEnabled()) {
-            const captured = clone(doc); saving = true; renderShell();
-            try {
-                const saved = await saveShared(captured); rememberRevision(saved);
-                if (doc.id === captured.id) {
-                    doc.revision = saved.revision;
-                    dirty = JSON.stringify({...captured, revision:saved.revision}) !== JSON.stringify(doc);
-                    safeSaveDraft();
-                }
-                toast(`Saved shared revision ${saved.revision}.`);
-            } catch (error) {
-                dirty = true;
-                if (error instanceof ApiError && error.status === 409) modal(modalHead('Save conflict', 'Robot changed') + `<div class="modal-body"><p>${esc(error.message)}</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}${button('library','Open shared library','secondary')}</div>`);
-                else if (error instanceof ApiError && error.status === 404) modal(modalHead('Unable to save', 'Robot was deleted') + `<div class="modal-body"><p>This robot was deleted from the Library. Save a copy to keep your version.</p>${button('save-copy','Save as copy','primary')}${button('close','Keep editing','secondary')}</div>`);
-                else toast(error instanceof Error ? error.message : 'Save failed. Your local draft is preserved.');
-            } finally {saving = false; renderShell();}
-            return;
-        }
-        try {
-            doc.revision++; saveRobot(clone(doc)); dirty = false; safeSaveDraft(); renderShell(); toast('Robot saved to this browser’s library.');
-        } catch {doc.revision--;toast('Could not save: browser storage is full or unavailable. Export JSON instead.');}
+        if (robotEditable && !saving) await save();
         return;
     }
     if (action === 'undo' && robotEditable && undo.length) {
@@ -987,6 +1068,11 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action.startsWith('workspace:')) {
+        if (action === 'workspace:drive' && activeView !== 'drive' && driveMode !== 'multiplayer' && !validate(doc).some(i => i.level === 'error')) {
+            await saving;
+            const answer = unsaved() ? await askToSave([['skip', 'Practice without saving', 'secondary'], ['save', 'Save and drive', 'primary']]) : 'skip';
+            if (!answer || answer === 'save' && !await save()) return;
+        }
         if(action!=='workspace:edit')inspectorScope='robot';
         setWorkspaceView(action.slice(10) as WorkspaceView);
         return;
@@ -1036,10 +1122,10 @@ document.addEventListener('click', async e => {
         showValidation();
         return;
     }
-    if (action === 'library' || action === 'library-more') {
-        await showLibrary(action === 'library-more');
-        return;
-    }
+    if (action === 'library') { await showLibrary(); return; }
+    if (action.startsWith('sort:')) { robotSort = nextSort(robotSort, action.slice(5) as SortKey); drawRobots(); return; }
+    if (action.startsWith('robot:')) { openRobot = openRobot === action.slice(6) ? '' : action.slice(6); drawRobots(); await showPreview(); return; }
+    if (action === 'high-score:close') { hideHighScore(); return; }
     if (action === 'new') {
         // The tutorial scores coral, so its robot always plays REEFSCAPE.
         const next=createSeasonRobot(tutorial.active ? 'reefscape-2025' : $<HTMLSelectElement>('#new-season')?.value ?? librarySeason);
@@ -1067,14 +1153,6 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action.startsWith('delete-robot:')) { await deleteRobot(target, action.slice(13)); return; }
-    if (action === 'export') {
-        download('polysim-robot.json', JSON.stringify(doc, null, 2));
-        return;
-    }
-    if (action === 'import') {
-        $<HTMLInputElement>('#file-input').click();
-        return;
-    }
     if (action === 'results') {
         if (mode === 'running') {
             send({ type: 'pause' });
@@ -1105,24 +1183,6 @@ document.addEventListener('click', async e => {
         return;
     }
 });
-$<HTMLInputElement>('#file-input').addEventListener('change', async (e) => {
-    const input = e.target as HTMLInputElement, file = input.files?.[0];
-    if (!file)
-        return;
-    try {
-        if (file.size > 256 * 1024)
-            throw Error('Robot JSON must be at most 250 KiB.');
-        const next = parseDocument(JSON.parse(await file.text()));
-        load(next);
-        dirty = true;
-        renderShell();
-        toast('Robot imported. Check validation before running.');
-    }
-    catch (e) {
-        toast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    input.value = '';
-});
 window.addEventListener('keydown', e => {
     if (capturingBinding) {
         e.preventDefault();
@@ -1131,7 +1191,7 @@ window.addEventListener('keydown', e => {
         if(key)captureKey(key);
         return;
     }
-    const editing = (e.target as Element).matches('input,select,textarea,[contenteditable="true"]') || $<HTMLDialogElement>('#modal').open;
+    const editing = (e.target as Element).matches('input,select,textarea,[contenteditable="true"]') || dialogOpen();
     if (editing)
         return;
     if (activeView === 'edit' && viewport?.navigateKey(e)) {
@@ -1178,11 +1238,11 @@ function loseFocus() {
     }
 }
 window.addEventListener('blur', loseFocus);
-window.addEventListener('focus', () => { if (activeView === 'drive' && !document.hidden && !$<HTMLDialogElement>('#modal').open) resumeDrive(); });
+window.addEventListener('focus', () => { if (activeView === 'drive' && !document.hidden) resumeDrive(); });
 $<HTMLDialogElement>('#modal').addEventListener('close', () => { if (activeView === 'drive') resumeDrive(); });
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) loseFocus();
-    else if (activeView === 'drive' && !$<HTMLDialogElement>('#modal').open) resumeDrive();
+    else if (activeView === 'drive') resumeDrive();
 });
 let previousPadHeld=new Set<string>();
 setInterval(()=>{
@@ -1206,12 +1266,13 @@ function setPropertiesVisible(visible: boolean) {
     if (activeView === 'graph') requestAnimationFrame(() => graph.fit());
 }
 function resumeDrive() {
+    if (dialogOpen()) return;
     if (driveMode === 'multiplayer') {
         if (mode === 'edit') { mode = 'paused'; render(); }
         multiplayer.setVisible(true);
         return;
     }
-    if (pendingPlay || countdown.active || mode === 'running' || $<HTMLDialogElement>('#modal').open) return;
+    if (pendingPlay || countdown.active || mode === 'running') return;
     if(!simulationDirty&&matchFinished()){
         mode='paused';
         render();
@@ -1229,7 +1290,7 @@ function setWorkspaceView(view: WorkspaceView) {
     if(!robotEditable && view!=='drive')return;
     const previous = activeView;
     activeView = view;
-    if (view !== 'drive') countdown.cancel();
+    if (view !== 'drive') { countdown.cancel(); hideHighScore(); }
     if (view !== 'drive' && driveMode === 'multiplayer') multiplayer.setVisible(false);
     if (view !== 'drive' && mode !== 'edit') {
         if (workerReady || pendingPlay) send({ type: 'pause' });
@@ -1251,7 +1312,8 @@ function setWorkspaceView(view: WorkspaceView) {
     if (view === 'drive' && previous !== 'drive') resumeDrive();
     requestAnimationFrame(() => { if (view === 'graph') graph.fit(); });
 }
-// The library always opens first. Closing it shows the last robot.
+if (!cloudEnabled()) for (const r of readRobots()) noteHighScore(r.document.id, r);
+// Robots always opens first. Closing it shows the last robot.
 void showLibrary();
 setWorkspaceView(robotEditable?activeView:'drive');
 if(cloudEnabled() && !robotEditable){

@@ -1,9 +1,11 @@
+import {gears,type Gear} from '../contracts/drivetrain';
 import {seasons} from '../seasons/registry';
 import type { Auth, User } from './auth';
 import { canonical, hash, headers, HttpError, json, response, type Request } from './http';
 import { documentInput, object, uuid } from './documents';
 import { Conflict, type Store, type Item, type Write } from './store';
 import type { Config } from './config';
+const MAX_SCORE=100_000;
 const revKey=(n: number)=>'REV#'+String(n).padStart(10,'0');
 export class Robots {
     constructor(private config: Config, private store: Store, private auth: Auth) {}
@@ -52,12 +54,13 @@ export class Robots {
             const body=object(json(req,1024)), meta=await this.metadata(id);
             if(typeof body.archived!=='boolean' || body.expectedRevision!==meta.revision)throw new HttpError(409,'REVISION_CONFLICT','Reload the current robot before archiving.');
             if(body.archived===meta.archived)return response(200,this.publicMeta(meta));
-            const row={...meta,archived:body.archived,updated:new Date().toISOString(),updatedBy:session.user.sub,gsi1pk:this.listPK(meta.seasonId,body.archived)};
-            try {await this.store.transaction([{table:this.config.dataTable,item:row,condition:{equals:{revision:meta.revision,archived:meta.archived}}}]);}
+            const set={archived:body.archived,updated:new Date().toISOString(),updatedBy:session.user.sub,gsi1pk:this.listPK(meta.seasonId,body.archived)};
+            try {await this.store.transaction([{table:this.config.dataTable,key:{pk:meta.pk,sk:meta.sk},set,condition:{equals:{revision:meta.revision,archived:meta.archived}}}]);}
             catch(e) {if(e instanceof Conflict)throw new HttpError(409,'REVISION_CONFLICT','Robot changed. Reload before archiving.');throw e;}
-            return response(200,this.publicMeta(row));
+            return response(200,this.publicMeta({...meta,...set}));
         }
         if(method==='DELETE' && id && parts.length===1)return this.remove(session.user,id);
+        if(method==='POST' && id && parts[1]==='score' && parts.length===2)return this.score(req,session.user,id);
         if(method==='POST' && (!id || (parts.length===2 && parts[1]==='revisions')))return this.save(req,session.user,id);
         throw new HttpError(404,'NOT_FOUND','Route not found.');
     }
@@ -65,7 +68,7 @@ export class Robots {
     private async remove(user: User, id: string) {
         const table=this.config.dataTable, meta=await this.metadata(id), pk=this.pk(id);
         if(meta.createdBy!==user.sub)throw new HttpError(403,'OWNER_REQUIRED','Only the creator can delete this robot.');
-        const changed=()=>new HttpError(409,'REVISION_CONFLICT','Robot changed or was archived. Reopen the Library and try again.');
+        const changed=()=>new HttpError(409,'REVISION_CONFLICT','Robot changed or was archived. Reopen Robots and try again.');
         if(meta.archived)throw changed();
         const older=Array.from({length:meta.revision-1},(_,i)=>revKey(i+1));
         for(let i=0;i<older.length;i+=25)await Promise.all(older.slice(i,i+25).map(sk=>this.store.remove(table,pk,sk)));
@@ -74,6 +77,20 @@ export class Robots {
             {table,key:{pk,sk:revKey(meta.revision)},delete:true},
         ]);} catch(e) {if(e instanceof Conflict)throw changed();throw e;}
         return response(204);
+    }
+    /** Keeps a finished match only if it beats the robot's high score. Anyone on the team can set one with any robot. */
+    private async score(req: Request, user: User, id: string) {
+        const {score,gear}=object(json(req,1024));
+        if(!Number.isInteger(score) || Number(score)<0 || Number(score)>MAX_SCORE)throw new HttpError(400,'SCORE','Invalid score.');
+        if(!gears.includes(gear as Gear))throw new HttpError(400,'GEAR','Invalid gear ratio.');
+        const best=(row: Item)=>({highScore:row.highScore,highScoreBy:row.highScoreBy,highScoreGear:row.highScoreGear});
+        const meta=await this.metadata(id);
+        if(meta.archived || Number(score)<=(meta.highScore ?? 0))return response(200,{record:false,...best(meta)});
+        const set={highScore:Number(score),highScoreBy:user.name,highScoreGear:gear};
+        try {await this.store.transaction([{table:this.config.dataTable,key:{pk:meta.pk,sk:meta.sk},set,condition:{equals:{archived:false},below:{highScore:Number(score)}}}]);}
+        // Someone else's better score, or a delete, got there first.
+        catch(e) {if(e instanceof Conflict)return response(200,{record:false,...best(await this.metadata(id))});throw e;}
+        return response(200,{record:true,...set});
     }
     private async save(req: Request, user: User, existingId?: string) {
         const body=object(json(req)), input=documentInput(body.document), id=existingId ?? input.document.id, pk=this.pk(id);
@@ -100,10 +117,12 @@ export class Robots {
         const revision=Number(expected)+1, now=new Date().toISOString(), document={...input.document,revision};
         if(meta && meta.seasonId!==document.seasonId)throw new HttpError(422,'SEASON_IMMUTABLE','Duplicate a robot to change its season.');
         const record: Item={pk,sk:revKey(revision),document,revision,author:user.sub,created:now,issues:input.issues,runnable:input.runnable};
-        const metadata: Item={pk,sk:'METADATA',id,name:document.name,seasonId:document.seasonId,revision,archived:false,created:meta?.created ?? now,createdBy:meta?.createdBy ?? user.sub,creatorName:meta?.creatorName ?? user.name,updated:now,updatedBy:user.sub,subsystems:document.subsystems.length,connections:document.edges.length,runnable:input.runnable,gsi1pk:this.listPK(document.seasonId),gsi1sk:now+'#'+id};
+        const changes={name:document.name,revision,creatorName:meta?.creatorName ?? user.name,updated:now,updatedBy:user.sub,subsystems:document.subsystems.length,connections:document.edges.length,runnable:input.runnable,gsi1sk:now+'#'+id};
         const writes: Write[]=[
             {table:this.config.dataTable,item:record,condition:{absent:true}},
-            {table:this.config.dataTable,item:metadata,condition:meta?{equals:{revision:expected,archived:false}}:{absent:true}},
+            // A revision leaves the high score alone, even one set while it is being saved.
+            meta?{table:this.config.dataTable,key:{pk,sk:'METADATA'},set:changes,condition:{equals:{revision:expected,archived:false}}}
+                :{table:this.config.dataTable,item:{pk,sk:'METADATA',id,seasonId:document.seasonId,archived:false,created:now,createdBy:user.sub,gsi1pk:this.listPK(document.seasonId),...changes},condition:{absent:true}},
             {table:this.config.dataTable,item:{pk:idemPK,sk:'REQUEST',requestHash,robotId:id,revision,status:meta?200:201,ttl:Math.floor(Date.now()/1000)+86400},condition:{absent:true}},
         ];
         // Document is capped separately; account for attribute names, validation and metadata overhead too.

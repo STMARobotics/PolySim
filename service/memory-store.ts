@@ -16,12 +16,12 @@ export class MemoryStore implements Store {
         if(!condition)return true;
         if('absent' in condition)return !row;
         if('expiresAfter' in condition)return !!row && row.ttl>condition.expiresAfter;
-        return !!row && Object.entries(condition.equals).every(([k,v])=>canonical(row[k])===canonical(v));
+        return !!row && Object.entries(condition.equals).every(([k,v])=>canonical(row[k])===canonical(v)) && Object.entries(condition.below ?? {}).every(([k,v])=>row[k]===undefined || row[k]<v);
     }
     async transaction(writes:Write[]) {
         // Check and commit without awaits: competing transactions cannot interleave.
-        for(const w of writes) {const key='delete' in w?w.key:w.item;if(!this.check(this.rows.get(this.key(w.table,key.pk,key.sk)),w.condition))throw new Conflict();}
-        for(const w of writes)if('delete' in w)this.rows.delete(this.key(w.table,w.key.pk,w.key.sk));else this.rows.set(this.key(w.table,w.item.pk,w.item.sk),structuredClone(w.item));
+        for(const w of writes) {const key='item' in w?w.item:w.key;if(!this.check(this.rows.get(this.key(w.table,key.pk,key.sk)),w.condition))throw new Conflict();}
+        for(const w of writes)if('delete' in w)this.rows.delete(this.key(w.table,w.key.pk,w.key.sk));else if('set' in w) {const key=this.key(w.table,w.key.pk,w.key.sk);this.rows.set(key,structuredClone({...this.rows.get(key),...w.key,...w.set}));}else this.rows.set(this.key(w.table,w.item.pk,w.item.sk),structuredClone(w.item));
     }
     async list(table:string,partition:string,limit:number,after?:Record<string,unknown>,index=true) {
         const rows=[...this.rows.entries()].filter(([k,v])=>k.startsWith(table+'\0') && (index?v.gsi1pk:v.pk)===partition).map(([,v])=>v).sort((a,b)=>String(index?b.gsi1sk:b.sk).localeCompare(String(index?a.gsi1sk:a.sk)));

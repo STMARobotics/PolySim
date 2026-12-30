@@ -170,3 +170,42 @@ test('an archived robot cannot be deleted, and Load more still works after the l
     await f.app.handle(request(`/api/robots/${docs[0].id}/archive`,'PATCH',{archived:true,expectedRevision:1},admin));
     assert.equal((await f.app.handle(request('/api/robots/'+docs[0].id,'DELETE',undefined,member))).statusCode,409);
 });
+test('a robot keeps only its best match, whoever drove it, and saving or archiving never touches it',async()=>{
+    const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),admin=await f.login('admin-sub'),document=sampleRobot(),path='/api/robots/'+document.id;
+    const post=async(p:string,body:unknown,session:Record<string,string>)=>{const r=await f.app.handle(request(p,'POST',body,{...session,...key()}));return {status:r.statusCode,body:JSON.parse(r.body)};};
+    const score=(value:unknown,gear:unknown='R1',session=owner)=>post(path+'/score',{score:value,gear},session);
+    const listed=async()=>JSON.parse((await f.app.handle(request('/api/robots','GET',undefined,other))).body).items[0];
+    assert.equal((await score(5)).status,404,'only saved robots can have one');
+    await post('/api/robots',{document},owner);const updated=(await listed()).updated;
+    assert.deepEqual((await score(0)).body,{record:false},'zero is not a high score');
+    assert.deepEqual((await score(12)).body,{record:true,highScore:12,highScoreBy:'Member',highScoreGear:'R1'});
+    for(const lower of [11,12])assert.deepEqual((await score(lower,'R2',other)).body,{record:false,highScore:12,highScoreBy:'Member',highScoreGear:'R1'});
+    assert.equal((await score(30,'R3',other)).body.record,true);
+    const row=await listed();assert.equal(row.highScore,30);assert.equal(row.highScoreGear,'R3');assert.equal(row.updated,updated,'a match is not an edit');
+    const saved=await post(path+'/revisions',{document:{...document,name:'Renamed'},expectedRevision:1},owner);assert.equal(saved.status,200);
+    const revised=await listed();assert.equal(revised.name,'Renamed');assert.equal(revised.revision,2);assert.equal(revised.highScore,30);assert.equal(revised.createdBy,'member-sub');
+    for(const archived of [true,false]) {
+        assert.equal((await f.app.handle(request(path+'/archive','PATCH',{archived,expectedRevision:2},admin))).statusCode,200);
+        assert.equal((await score(archived?99:30)).body.record,false);
+    }
+    assert.equal((await listed()).highScore,30);
+    for(const [value,gear] of [[-1,'R1'],[1.5,'R1'],['40','R1'],[1e9,'R1'],[40,'R4'],[40,null]])assert.equal((await score(value,gear)).status,400);
+    assert.equal((await f.app.handle(request(path+'/score','POST',{score:99,gear:'R1'},{cookie:owner.cookie}))).statusCode,403,'the anti-forgery token is required');
+    assert.equal((await f.app.handle(request(path+'/score','POST',{score:99,gear:'R1'}))).statusCode,401);
+});
+test('matches that finish together, or during a save, leave the best score on the newest revision',async()=>{
+    const f=fixture(),session=await f.login(),document=sampleRobot(),path='/api/robots/'+document.id;
+    const post=(p:string,body:unknown)=>f.app.handle(request(p,'POST',body,{...session,...key()}));
+    await post('/api/robots',{document});
+    const [saved,...scored]=await Promise.all([post(path+'/revisions',{document:{...document,name:'Newest'},expectedRevision:1}),...[7,21,14].map(score=>post(path+'/score',{score,gear:'R2'}))]);
+    assert.equal(saved.statusCode,200);for(const r of scored)assert.equal(r.statusCode,200);
+    const {metadata}=JSON.parse((await f.app.handle(request(path,'GET',undefined,session))).body);
+    assert.equal(metadata.highScore,21);assert.equal(metadata.name,'Newest');assert.equal(metadata.revision,2);
+    // A better score, or a delete, that lands between the check and the write wins.
+    const commit=f.store.transaction.bind(f.store);
+    f.store.transaction=async writes=>{f.store.transaction=commit;await post(path+'/score',{score:50,gear:'R3'});await commit(writes);};
+    assert.deepEqual(JSON.parse((await post(path+'/score',{score:40,gear:'R1'})).body),{record:false,highScore:50,highScoreBy:'Member',highScoreGear:'R3'});
+    f.store.transaction=async writes=>{f.store.transaction=commit;await f.app.handle(request(path,'DELETE',undefined,session));await commit(writes);};
+    assert.equal((await post(path+'/score',{score:60,gear:'R1'})).statusCode,404);
+    assert.equal((await f.app.handle(request(path,'GET',undefined,session))).statusCode,404,'a late score does not bring a deleted robot back');
+});

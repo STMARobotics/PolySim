@@ -6,7 +6,7 @@ The hosted build uses Google Workspace login, API Gateway, Node.js 24 Lambdas, D
 
 ## Season and field editing (0.13)
 
-Use the library's **Season** selector when creating a robot. A saved robot stays tied to that season. The **Field** tab in Edit is visible only to the signed-in account zack.osowski@stmarobotics.org. Offline sessions show only **Robot**. This controls tab visibility only. Field mode edits scoring receivers and human-player release settings; fixed obstacles remain defined in the trusted season fixture. No field geometry editor is exposed.
+Use the **Season** selector in **Robots** when creating a robot. A saved robot stays tied to that season. The **Field** tab in Edit is visible only to the signed-in account zack.osowski@stmarobotics.org. Offline sessions show only **Robot**. This controls tab visibility only. Field mode edits scoring receivers and human-player release settings; fixed obstacles remain defined in the trusted season fixture. No field geometry editor is exposed.
 
 Scoring elements are oriented rectangular boxes with points per piece, capacity, accepted game-piece types and assigned scoring faces. Drag **Scoring surface** onto a free box face, then tune its accepted types. A compatible physical piece touching an assigned face is removed from free physics, retained in that receiver's inventory and scored once. Full receivers stop consuming pieces. Boxes fill yellow from the bottom as inventory grows. Receiver and release settings save with the robot revision.
 
@@ -83,7 +83,7 @@ For development:
 npm run dev:offline
 ```
 
-Use the URL Vite prints. Data is local to the browser profile and origin: the development URL and built-app URL have separate libraries. Do not open `dist-offline/index.html` directly; the worker requires an HTTP origin.
+Use the URL Vite prints. Data is local to the browser profile and origin: the development URL and built-app URL keep separate robots. Do not open `dist-offline/index.html` directly; the worker requires an HTTP origin.
 
 To generate the server-free single-file version from source, run `npm run standalone`, then open `dist-offline/PolySim-Play.html`. This special bundle runs the physics engine directly in the page for file URLs, avoiding browser restrictions on blob workers; the offline multi-file `dist-offline/index.html` still needs the local server.
 
@@ -103,11 +103,13 @@ New chassis dimensions are 30 × 30 × 5 inches, and a new robot weighs 115 lb. 
 
 The transform table shows position and dimensions in inches and rotation in degrees. X, Y and Z rotations correspond to roll, pitch and yaw. Within a state, a face may have one intake and one outtake. Shared faces have diagonal blue and red stripes.
 
-## Library and tutorial
+## Robots, high scores and tutorial
 
-PolySim opens on the **Library**. Close it to go back to your last robot.
+PolySim opens on **Robots**, a list of the whole team's robots for the chosen season. Close it to go back to your last robot. Click a column to sort by it, and again to reverse the order. Click a robot to see its picture and the **Edit**, **Drive**, **Duplicate** and **Delete** buttons.
 
-Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for the whole team. There is no undo and no backup, so use **Export** if you want to keep a copy. Copies that teammates made are not affected.
+Each robot keeps one **high score**: its best finished **Match**, with who drove it and the gear ratio they used. Anyone on the team can set one with any robot. Practice, Multiplayer and matches that don't reach 0:00 never count. Saving a new version of a robot keeps its high score, and a duplicate starts without one. A match needs a saved robot, so Drive and Match offer to save first; you can still practice without saving.
+
+Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for the whole team. There is no undo and no backup. Copies that teammates made are not affected.
 
 **Tutorial**, next to **New robot**, walks a new user through building a coral robot in the real app: an intake, an end effector that scores on L2, the travel path and states graphs, saving and a test drive. The instructions appear in a panel that moves next to whatever each step is about. When a step asks for something, checkboxes show what is left to do, and the button works once they are all checked. Steps that end with a click in the app, such as **Graph**, have neither and move on by themselves. The robot is the user's own to keep.
 
@@ -132,7 +134,7 @@ New outtakes point level (local pitch 0). Select an outtake in **Edit** and choo
 
 **Guides** in the Edit toolbar draws dotted lines around the robot: each scoring height from the robot's field configuration, and the season's size limits. REEFSCAPE uses the game manual's 18 in reach past the robot perimeter (G415, R105) and 42 in starting height (R104), measured here from the chassis length and width. Practice Lab has no size limits. With Guides on, dragging a subsystem along one arrow also shows a see-through plane through its center, square to that arrow and reaching the edges of the guides.
 
-**Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Find **Import** and **Export JSON** in **Library**. Use **Export JSON** for backups or transfer between browsers/devices. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
+**Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
 
 ## Source structure
 

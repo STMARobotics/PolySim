@@ -1,10 +1,12 @@
 import type { RobotDocument } from '../contracts/model';
+import type {Gear} from '../contracts/drivetrain';
+import {forgetHighScore,noteHighScore,type HighScore} from './high-scores';
 import { parseDocument } from '../contracts/model';
 import {ANY_STATE} from '../contracts/states';
 import {DEFAULT_TARGETING_FREEDOM} from '../contracts/targeting';
 import {pieceTypesFor} from '../seasons/registry';
 export interface Identity {user:{sub:string;email:string;name:string;role:'member'|'admin'};csrfToken:string;expiresAt:string}
-export interface RobotSummary {id:string;name:string;revision:number;seasonId:string;updated:string;createdBy:string;creatorName?:string;subsystems:number;connections:number;runnable:boolean}
+export interface RobotSummary extends HighScore {id:string;name:string;revision:number;seasonId:string;updated:string;createdBy:string;creatorName?:string;subsystems:number;connections:number;runnable:boolean}
 export class ApiError extends Error {constructor(public status:number,public code:string,message:string) {super(message);}}
 let identity: Identity|undefined;
 let supportsPiecePhysics=false;
@@ -33,18 +35,25 @@ export async function api<T>(path: string, options: RequestInit={}):Promise<T> {
 // The shared list can still include a robot for a moment after it is deleted.
 const deleted=new Set<string>();
 export async function cloudLibrary(cursor?:string,seasonId='practice-balls') {
-    const page=await api<{items:RobotSummary[];cursor?:string}>('/robots?limit=20&seasonId='+encodeURIComponent(seasonId)+(cursor?'&cursor='+encodeURIComponent(cursor):''));
-    return {...page,items:page.items.filter(r=>!deleted.has(r.id))};
+    const page=await api<{items:RobotSummary[];cursor?:string}>('/robots?limit=50&seasonId='+encodeURIComponent(seasonId)+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+    const items=page.items.filter(r=>!deleted.has(r.id));
+    for(const r of items)noteHighScore(r.id,r);
+    return {...page,items};
 }
 export const robotMetadata = new Map<string, RobotSummary>();
-export async function cloudRobot(id:string) {const row=await api<{document:RobotDocument;metadata:RobotSummary}>('/robots/'+encodeURIComponent(id));robotMetadata.set(id,row.metadata);return parseDocument(row.document);}
+export async function cloudRobot(id:string) {const row=await api<{document:RobotDocument;metadata:RobotSummary}>('/robots/'+encodeURIComponent(id));robotMetadata.set(id,row.metadata);noteHighScore(id,row.metadata);return parseDocument(row.document);}
 const savedRevisions=new Map<string,number>();
 export function trackRevision(id:string, revision:number) {savedRevisions.set(id,revision);}
 export const sharedRevision=(id:string)=>savedRevisions.get(id);
 export async function deleteShared(id:string) {
     try {await api('/robots/'+encodeURIComponent(id),{method:'DELETE'});}
     catch(e) {if(!(e instanceof ApiError&&e.status===404))throw e;/* Already gone. */}
-    deleted.add(id);savedRevisions.delete(id);robotMetadata.delete(id);
+    deleted.add(id);savedRevisions.delete(id);robotMetadata.delete(id);forgetHighScore(id);
+}
+/** Sends a finished match. The server keeps it only if it beats the robot's high score, and says so with `record`. */
+export async function submitScore(id:string,score:number,gear:Gear) {
+    const best=await api<HighScore&{record:boolean}>(`/robots/${encodeURIComponent(id)}/score`,{method:'POST',body:JSON.stringify({score,gear}),keepalive:true});
+    noteHighScore(id,best);return best.record;
 }
 export async function saveShared(document:RobotDocument) {
     const edges=[...document.edges,...document.subsystems.flatMap(s=>s.stateTransitions??[])];

@@ -297,7 +297,7 @@ export const steps:readonly Step[]=[
         {next:'Ok',show:()=>['.station-tools'],text:'<b>Station</b> is where you stand. Pick 1, 2 or 3 to see the field from a different spot.'},
         {next:'Got it',show:()=>[action('restart-drive')],text:'<b>Restart</b> puts the robot and all the game pieces back where they started.'},
         {next:'Ok',show:()=>[action('drive:practice')],text:'<b>Practice</b> has no time limit. You’re in it now.'},
-        {next:'Ok',show:()=>[action('drive:match')],text:'<b>Match</b> counts down 3, 2, 1, then gives you 2:30 to score as much as you can.'},
+        {next:'Ok',show:()=>[action('drive:match')],text:'<b>Match</b> counts down 3, 2, 1, then gives you 2:30 to score as much as you can. Each robot’s best score is saved.'},
         {next:'Nice',show:()=>[action('drive:multiplayer')],text:'<b>Multiplayer</b> is for playing with your team, up to 3 against 3.'},
         {next:'Ready',show:()=>['.drivebar'],text:p=>`Drive with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and turn with <kbd>←</kbd> <kbd>→</kbd>. Hold ${key(p.collect)} to pick up coral, tap ${key(p.up)} to raise the end effector, and use ${key(p.release)} to score.<br><small>There’s coral on the floor behind you, and more drops when you drive up to a station in the corner.</small>`},
         {centered:true,next:'Start driving',text:'<b>Good luck!</b> If your robot isn’t perfect yet, that’s the whole point of this tool. Try it, change it and try again until you find the right architecture.'}),

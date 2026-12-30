@@ -48,7 +48,9 @@ Server schema validation strips unexpected fields, rejects prototype-sensitive i
 
 Saving a revision uses one transaction: conditional immutable revision insert, conditional current metadata replacement, and conditional idempotency record insert. `expectedRevision` prevents lost updates. The `Idempotency-Key` is scoped to actor and operation; reuse for different content conflicts. Retrying the same request returns its original immutable revision even if newer revisions exist. Idempotency records have a minimum 24-hour retention; TTL cleanup is asynchronous. After that retry window, callers must reload before starting a new save.
 
-List APIs are paginated, at most 50 items per request. Cursors are scoped to the requested partition and team. Listings use an eventually consistent GSI; recently saved robots can take a moment to appear. Current metadata and revision reads are strongly consistent. Archive preserves all revisions. No destructive robot DELETE endpoint exists.
+List APIs are paginated, at most 50 items per request. Cursors are scoped to the requested partition and team. Listings use an eventually consistent GSI; recently saved robots can take a moment to appear. Current metadata and revision reads are strongly consistent. Archive preserves all revisions.
+
+A robot's high score (score, driver's name, gear) lives on its metadata row, so listing robots costs no extra reads. A finished match is one read, plus one conditional update only when the score is higher. Revisions, archiving and scores each update only their own attributes, so none can undo another. Scores come from the player's browser and are not verified.
 
 ## Implemented API
 
@@ -59,13 +61,14 @@ List APIs are paginated, at most 50 items per request. Cursors are scoped to the
 | GET | `/api/auth/session` | User, expiration and CSRF token; otherwise 401 |
 | POST | `/api/auth/logout` | CSRF-protected revocation |
 | GET | `/api/seasons`, `/api/seasons/{id}` | Bundled read-only REEFSCAPE and Practice Lab manifests |
-| GET | `/api/robots?seasonId=practice-balls&limit=20&cursor=...` | Shared active library |
+| GET | `/api/robots?seasonId=practice-balls&limit=20&cursor=...` | Shared active robots, with their high scores |
 | POST | `/api/robots` | Create `{document}` with `Idempotency-Key` |
 | GET | `/api/robots/{id}` | Current metadata and document |
 | POST | `/api/robots/{id}/revisions` | Save `{document, expectedRevision}` with `Idempotency-Key` |
 | GET | `/api/robots/{id}/revisions` | Paginated revision metadata |
 | GET | `/api/robots/{id}/revisions/{revision}` | Immutable document |
 | DELETE | `/api/robots/{id}` | Creator-only permanent deletion of the robot and every revision; 204 |
+| POST | `/api/robots/{id}/score` | Finished match `{score, gear}`; any member. Kept only if it beats the robot's high score, returned with `record` |
 | PATCH | `/api/robots/{id}/archive` | Admin-only `{archived, expectedRevision}` |
 
 Errors use `{error:{code,message,details?},requestId}`. Payload/schema errors, forbidden actions, missing login, missing records and stale saves have distinct statuses. Unexpected failures return a redacted 503; logs contain request ID and exception type, not request bodies, OAuth codes, Google tokens, cookies or secret values.
@@ -91,7 +94,7 @@ Requires Node 24. The production build is the default. `npm run build` performs 
 
 For local API development, copy `service/.env.example` to `service/.env`, use an AWS profile with access to the shared OAuth secret and run `npm run service:local` plus `npm run dev`. The API binds only to `127.0.0.1:3000`; Vite proxies `/api`. Register `http://127.0.0.1:5173/api/auth/callback` on Google for this local flow. The local adapter uses isolated memory storage and real Google authentication; restarting clears its data. No local route issues a fake production identity or disables authentication.
 
-The explicit `npm run build:offline` / `npm run standalone` workflows produce `dist-offline/`. Those contain the earlier offline simulator and local storage. They are never the CDK frontend artifact. The standalone packaging script embeds fonts, WASM and worker code and requires no API. Existing offline backups are not auto-uploaded: import and explicitly save a robot after login.
+The explicit `npm run build:offline` / `npm run standalone` workflows produce `dist-offline/`. Those contain the earlier offline simulator and local storage. They are never the CDK frontend artifact. The standalone packaging script embeds fonts, WASM and worker code and requires no API. Robots saved offline are not uploaded.
 
 Local browser QA used a synthetic Google provider in an ignored, loopback-only test harness and the real handlers against MemoryStore. It verified gating, two-tab saves/conflicts, copying a preserved draft, the shared library, Drive under CSP and logout across tabs. Real signature tests use generated RSA keys with Google's verifier. DynamoStore tests inspect SDK commands and conditional failure behavior; they do not substitute for a live DynamoDB transaction test.
 

@@ -20,3 +20,10 @@ test('Dynamo adapter distinguishes conditional conflicts from throttles/service 
     await assert.rejects(()=>store.transaction([]),Conflict);
     reason='ProvisionedThroughputExceeded';await assert.rejects(()=>store.transaction([]),e=>!(e instanceof Conflict));
 });
+test('Dynamo adapter updates only the named attributes, and only while the condition holds',async()=>{
+    const calls:any[]=[],store=new DynamoStore({async send(command:any) {calls.push(command);return {};}} as any);
+    await store.transaction([{table:'table',key:{pk:'robot',sk:'METADATA'},set:{highScore:30,highScoreBy:'Alex'},condition:{equals:{archived:false},below:{highScore:30}}}]);
+    assert.deepEqual(calls[0].input.TransactItems,[{Update:{TableName:'table',Key:{pk:'robot',sk:'METADATA'},UpdateExpression:'SET #s0 = :s0, #s1 = :s1',
+        ConditionExpression:'#a0 = :v0 AND (attribute_not_exists(#a1) OR #a1 < :v1)',
+        ExpressionAttributeNames:{'#a0':'archived','#a1':'highScore','#s0':'highScore','#s1':'highScoreBy'},ExpressionAttributeValues:{':v0':false,':v1':30,':s0':30,':s1':'Alex'}}}]);
+});

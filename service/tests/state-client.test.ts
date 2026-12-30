@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ApiError,cloudLibrary,configureCloud,deleteShared,saveShared,sharedRevision} from '../../ui/cloud';
+import {ApiError,cloudLibrary,configureCloud,deleteShared,saveShared,sharedRevision,submitScore} from '../../ui/cloud';
+import {highScoreOf} from '../../ui/high-scores';
 import {ensureStates} from '../../contracts/states';
 import {addState} from '../../contracts/states';
 import {sampleRobot} from '../../seasons/practice';
@@ -122,4 +123,17 @@ test('deleting sends the anti-forgery token, hides the robot from a list that st
         assert.equal(sharedRevision(doc.id),undefined);assert.deepEqual(await listed(),['other']);assert.equal(calls.at(-1)!.headers['x-csrf-token'],undefined);
         await saveShared(doc);assert.equal(calls.at(-1)!.path,'/api/robots');assert.deepEqual(await listed(),[doc.id,'other']);
     }
+});
+test('a finished match is sent with its gear, and a list that lags behind cannot hide the new high score',async context=>{
+    configureCloud({user:{sub:'test',email:'test@stmarobotics.org',name:'Test',role:'member'},csrfToken:'secret',expiresAt:'2099-01-01'});
+    const old={highScore:20,highScoreBy:'Alex',highScoreGear:'R1'},best={highScore:31,highScoreBy:'Test',highScoreGear:'R2'};let sent:RequestInit|undefined;
+    context.mock.method(globalThis,'fetch',async(path:string,options?:RequestInit)=>{
+        if(options!.method==='POST'){assert.equal(path,'/api/robots/scored/score');sent=options;return new Response(JSON.stringify({record:true,...best}),{status:200});}
+        return new Response(options!.method==='DELETE'?null:JSON.stringify({items:[{id:'scored',...old},{id:'new'}]}),{status:options!.method==='DELETE'?204:200});
+    });
+    await cloudLibrary();assert.deepEqual(highScoreOf('scored'),old);assert.deepEqual(highScoreOf('new'),{});
+    assert.equal(await submitScore('scored',31,'R2'),true);
+    assert.deepEqual(JSON.parse(String(sent!.body)),{score:31,gear:'R2'});assert.equal((sent!.headers as Record<string,string>)['x-csrf-token'],'secret');
+    await cloudLibrary();assert.deepEqual(highScoreOf('scored'),best);
+    await deleteShared('scored');assert.deepEqual(highScoreOf('scored'),{});
 });

@@ -11,7 +11,7 @@ This is the first development slice of the supplied FRC simulator design. The us
 - Directed graph with draggable nodes, pan/zoom/fit, port connections, transfer latency, binding, priority, concurrency, token progress, owner inventory, reservations and capacity wait diagnostics.
 - Collision-aware planar drive with acceleration/deceleration limits, four-corner module speed desaturation, physical chassis/subsystem solids, ball CCD, gravity, floor/walls/obstacle, face capture, blocked spawn retention, moving-robot launch velocity and spin.
 - Editable Edit/Graph workspaces, automatic Drive play with navigation/focus pause and resume, keyboard and mouse action buttons; basic standardized gamepad mapping.
-- Browser-local robot library, recovery draft and robot JSON import/export. Run recording/reporting remains implemented internally; the Results and help buttons are removed from the current workspace header.
+- Browser-local robot list with high scores, and a recovery draft. Run recording/reporting remains implemented internally; the Results and help buttons are removed from the current workspace header.
 - Runtime event log; escaped balls retain an explicit terminal ledger entry. Completed deliveries, capacity wait, input wait, empty time, busy time, intake-to-release time, pickup/release counts, and practice scores are measured separately.
 
 - Focused Field, Inspector and Travel Path views, plus a resizable Field/Travel Path split. Camera-preset tabs and repeated workspace text have been removed.

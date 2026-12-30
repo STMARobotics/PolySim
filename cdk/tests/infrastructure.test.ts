@@ -29,6 +29,8 @@ test('Lambda permissions contain no scans and give only the auth role access to 
     assert.ok(!grants.some(({statement})=>JSON.stringify(statement.Action).includes('dynamodb:Scan')));
     const deletes=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('dynamodb:DeleteItem'));
     assert.deepEqual(deletes.map(({id,statement})=>[id.match(/^[a-z]+Function/)![0],/RobotData/.test(JSON.stringify(statement.Resource)),/Sessions/.test(JSON.stringify(statement.Resource))]).sort(),[['authFunction',false,true],['robotsFunction',true,false]],'sign-in deletes only sessions and robots only robot data');
+    const updates=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('dynamodb:UpdateItem'));
+    assert.equal(updates.length,1);assert.match(updates[0].id,/^robotsFunction/);
     const secret=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('ssm:GetParameter'));
     assert.equal(secret.length,1);assert.match(secret[0].id,/authFunction/);assert.ok(JSON.stringify(secret[0].statement.Resource).includes('parameter'+production.googleSecretParameter));
     const decrypt=grants.filter(({statement})=>JSON.stringify(statement.Action).includes('kms:Decrypt'));
@@ -45,7 +47,7 @@ test('CloudFront keeps the bucket private and never caches auth or API responses
 });
 test('focused API routes cover auth, versioned robot storage and read-only seasons with cost-minimized logging',()=>{
     const routes=Object.values(b.findResources('AWS::ApiGatewayV2::Route')).map(r=>r.Properties.RouteKey);
-    assert.ok(routes.includes('POST /api/robots/{robotId}/revisions'));assert.ok(routes.includes('POST /api/auth/logout'));
+    assert.ok(routes.includes('POST /api/robots/{robotId}/revisions'));assert.ok(routes.includes('POST /api/robots/{robotId}/score'));assert.ok(routes.includes('POST /api/auth/logout'));
     for(const route of ['GET /api/matches','POST /api/matches','POST /api/matches/{matchId}','POST /api/matches/{matchId}/join','GET /api/matches/{matchId}/join/{peerId}'])assert.ok(routes.includes(route),route);
     assert.equal(Object.keys(b.findResources('AWS::Lambda::Function')).filter(id=>/^(auth|robots|seasons)Function/.test(id)).length,3,'matches add no function of their own');
     assert.equal(Object.values(b.findResources('AWS::ApiGatewayV2::Api')).filter(r=>r.Properties.ProtocolType==='WEBSOCKET').length,0);
