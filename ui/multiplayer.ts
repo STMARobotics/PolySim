@@ -74,8 +74,11 @@ export class Multiplayer {
     }
     private async loadRobots() {
         try {
-            const rows:RobotSummary[]=[];let cursor:string|undefined;
-            for(let page=0;page<5;page++){const next=await cloudLibrary(cursor,MATCH_SEASON);rows.push(...next.items);cursor=next.cursor;if(!cursor)break;}
+            const rows:RobotSummary[]=[];
+            for(const own of [true,false]) {
+                let cursor:string|undefined;
+                for(let page=0;page<5;page++){const next=await cloudLibrary(cursor,MATCH_SEASON,own);rows.push(...next.items);cursor=next.cursor;if(!cursor)break;}
+            }
             this.robots=rows.filter(r=>r.runnable);
         } catch {/* The current robot still works. */}
         if(this.choice===CURRENT&&!this.currentWorks()&&this.robots[0]&&!this.session)await this.choose(this.robots[0].id);

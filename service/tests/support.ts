@@ -18,5 +18,7 @@ export function fixture() {
         const token=random();await store.put(config.sessionsTable,{pk:'SESSION#'+hash(token),sk:'SESSION',ttl,user:{sub,email,name:'Member',role:config.adminEmails.includes(email)?'admin':'member'}});
         return {cookie:`__Host-polysim-session=${token}`,'x-csrf-token':hash('csrf:'+token)};
     }
-    return {store,app,login,setClaims:(v:typeof claims)=>{claims=v;},calls:()=>calls};
+    /** Posts a saved robot, as its creator. */
+    const post=(id:string,session:Record<string,string>,expectedRevision=1)=>app.handle(request(`/api/robots/${id}/post`,'POST',{expectedRevision},session));
+    return {store,app,login,post,setClaims:(v:typeof claims)=>{claims=v;},calls:()=>calls};
 }

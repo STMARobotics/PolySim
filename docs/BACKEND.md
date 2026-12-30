@@ -4,7 +4,7 @@
 
 The backend, authenticated frontend integration and CDK source are implemented. Local tests, browser QA and credential-free synthesis do not establish that a production deployment works. This workspace has no AWS credentials. AWS deployment, the actual shared Google OAuth client redirect registration, a real allowed/disallowed-account login test, DynamoDB integration and restore verification remain live release gates. Do not call the service production-verified until those checks pass.
 
-The current scope is authentication, developer-published season manifests and team-wide robot CRUD through immutable revisions. All approved domain members can read, drive and duplicate shared robots. Only a robot's creator can revise or delete it. Archive/restore is restricted to explicitly configured Google subject IDs. Scenario persistence, cloud run summaries and large replay artifacts are not implemented; existing run reports remain local. Physics continues in the browser and is never run in Lambda.
+The current scope is authentication, developer-published season manifests and team-wide robot CRUD through immutable revisions. A saved robot is private to its creator until they post it. All approved domain members can read, drive and duplicate posted robots. Only a robot's creator can revise, post or delete it, and posted robots cannot be revised. Archive/restore is restricted to explicitly configured Google subject IDs. Scenario persistence, cloud run summaries and large replay artifacts are not implemented; existing run reports remain local. Physics continues in the browser and is never run in Lambda.
 
 ## Verified FMEA alignment
 
@@ -42,6 +42,8 @@ User recovery data is namespaced by Google subject. Logout, account changes and 
 Two independent on-demand DynamoDB tables:
 
 - Robot data: `TEAM#stmarobotics.org#ROBOT#{uuid}` / `METADATA` and `REV#{zero-padded-number}`. `GSI1` lists season-scoped active/archived metadata by update time. Revision bodies are never projected into the metadata index.
+- Private robots: the same rows with `private: true`, listed in `GSI1` under a partition for their creator and season. Posting moves the row to the season's team partition. Rows without `private` predate posting and count as posted.
+- Posted names: `TEAM#stmarobotics.org#ROBOTNAMES#{season}` / normalized name, written in the same transaction as the post and removed with the robot.
 - Sessions: `SESSION#{sha256}` / `SESSION` and `OAUTH#{state-sha256}` / `STATE`. TTL is cleanup, not an authorization mechanism.
 
 Server schema validation strips unexpected fields, rejects prototype-sensitive identifiers, bounds arrays/strings/numbers and limits documents to 250 KiB of serialized UTF-8. Full stored revision records are capped at 300 KiB, leaving space below DynamoDB's 400 KiB item limit. Structurally safe but non-runnable drafts retain validation issues and `runnable=false`.
@@ -50,7 +52,9 @@ Saving a revision uses one transaction: conditional immutable revision insert, c
 
 List APIs are paginated, at most 50 items per request. Cursors are scoped to the requested partition and team. Listings use an eventually consistent GSI; recently saved robots can take a moment to appear. Current metadata and revision reads are strongly consistent. Archive preserves all revisions.
 
-A robot's high score (score, driver's name, gear) lives on its metadata row, so listing robots costs no extra reads. A finished match is one read, plus one conditional update only when the score is higher. Revisions, archiving and scores each update only their own attributes, so none can undo another. Scores come from the player's browser and are not verified.
+Posting checks the name against the season's posted robots, which also covers robots from before names were held, then relies on the conditional name row so two posts at once cannot both take a name. A post therefore reads the season's list once; nothing else does. Anyone but the creator gets 404 for a private robot, administrators included.
+
+A posted robot's high score (score, driver's name, gear) lives on its metadata row, so listing robots costs no extra reads. A finished match is one read, plus one conditional update only when the score is higher. Revisions, archiving and scores each update only their own attributes, so none can undo another. Scores come from the player's browser and are not verified.
 
 ## Implemented API
 
@@ -61,14 +65,15 @@ A robot's high score (score, driver's name, gear) lives on its metadata row, so 
 | GET | `/api/auth/session` | User, expiration and CSRF token; otherwise 401 |
 | POST | `/api/auth/logout` | CSRF-protected revocation |
 | GET | `/api/seasons`, `/api/seasons/{id}` | Bundled read-only REEFSCAPE and Practice Lab manifests |
-| GET | `/api/robots?seasonId=practice-balls&limit=20&cursor=...` | Shared active robots, with their high scores |
+| GET | `/api/robots?seasonId=practice-balls&limit=20&cursor=...` | Posted active robots, with their high scores. `private=true` lists the caller's own private robots instead |
 | POST | `/api/robots` | Create `{document}` with `Idempotency-Key` |
 | GET | `/api/robots/{id}` | Current metadata and document |
-| POST | `/api/robots/{id}/revisions` | Save `{document, expectedRevision}` with `Idempotency-Key` |
+| POST | `/api/robots/{id}/revisions` | Save `{document, expectedRevision}` with `Idempotency-Key`. Private robots only |
+| POST | `/api/robots/{id}/post` | Creator-only `{expectedRevision}`. 409 `NAME_TAKEN` has `details.mine` and, for the caller's own robot, a `suggestion` |
 | GET | `/api/robots/{id}/revisions` | Paginated revision metadata |
 | GET | `/api/robots/{id}/revisions/{revision}` | Immutable document |
 | DELETE | `/api/robots/{id}` | Creator-only permanent deletion of the robot and every revision; 204 |
-| POST | `/api/robots/{id}/score` | Finished match `{score, gear}`; any member. Kept only if it beats the robot's high score, returned with `record` |
+| POST | `/api/robots/{id}/score` | Finished match `{score, gear}`; any member, posted robots only. Kept only if it beats the robot's high score, returned with `record` |
 | PATCH | `/api/robots/{id}/archive` | Admin-only `{archived, expectedRevision}` |
 
 Errors use `{error:{code,message,details?},requestId}`. Payload/schema errors, forbidden actions, missing login, missing records and stale saves have distinct statuses. Unexpected failures return a redacted 503; logs contain request ID and exception type, not request bodies, OAuth codes, Google tokens, cookies or secret values.

@@ -105,11 +105,13 @@ The transform table shows position and dimensions in inches and rotation in degr
 
 ## Robots, high scores and tutorial
 
-PolySim opens on **Robots**, a list of the whole team's robots for the chosen season. Close it to go back to your last robot. Click a column to sort by it, and again to reverse the order. Click a robot to see its picture and the **Edit**, **Drive**, **Duplicate** and **Delete** buttons.
+PolySim opens on **Robots**, a list of the team's posted robots and your own private ones for the chosen season. Close it to go back to your last robot. Click a column to sort by it, and again to reverse the order. Click a robot to see its picture and the buttons for it: **Edit**, **Drive**, **Post**, **Rename**, **Duplicate** and **Delete**.
 
-Each robot keeps one **high score**: its best finished **Match**, with who drove it and the gear ratio they used. Anyone on the team can set one with any robot. Practice, Multiplayer and matches that don't reach 0:00 never count. Saving a new version of a robot keeps its high score, and a duplicate starts without one. A match needs a saved robot, so Drive and Match offer to save first; you can still practice without saving.
+A saved robot is **private**: only you can see it, and its row is purple. **Post** shows it to the whole team. Two posted robots in a season can't share a name, ignoring capitals and extra spaces. If the name is taken, rename yours and post again. Private robots can be renamed; posted ones can't be renamed or changed. Saving changes to a posted robot makes a new private robot, which you can post as a new version such as "Rover v2". Robots saved before posting existed count as posted.
 
-Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for the whole team. There is no undo and no backup. Copies that teammates made are not affected.
+Each posted robot keeps one **high score**: its best finished **Match**, with who drove it and the gear ratio they used. Anyone on the team can set one with any posted robot. Private robots, Practice, Multiplayer and matches that don't reach 0:00 never count. A duplicate or new version starts without one. A match needs a saved robot, so Drive and Match offer to save first; you can still practice without saving.
+
+Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for everyone. There is no undo and no backup. Copies that teammates made are not affected.
 
 **Tutorial**, next to **New robot**, walks a new user through building a coral robot in the real app: an intake, an end effector that scores on L2, the travel path and states graphs, saving and a test drive. The instructions appear in a panel that moves next to whatever each step is about. When a step asks for something, checkboxes show what is left to do, and the button works once they are all checked. Steps that end with a click in the app, such as **Graph**, have neither and move on by themselves. The robot is the user's own to keep.
 
@@ -134,7 +136,7 @@ New outtakes point level (local pitch 0). Select an outtake in **Edit** and choo
 
 **Guides** in the Edit toolbar draws dotted lines around the robot: each scoring height from the robot's field configuration, and the season's size limits. REEFSCAPE uses the game manual's 18 in reach past the robot perimeter (G415, R105) and 42 in starting height (R104), measured here from the chassis length and width. Practice Lab has no size limits. With Guides on, dragging a subsystem along one arrow also shows a see-through plane through its center, square to that arrow and reaching the edges of the guides.
 
-**Save** creates a shared immutable revision in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale shared saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
+**Save** creates an immutable revision of your private robot in hosted mode or a numbered local save in offline mode. Editing also writes a recovery draft. Hosted mode keeps recovery drafts scoped to the signed-in Google subject and clears them on logout or account change. Stale saves return a conflict and offer an independent copy. Saved run reports remain browser-local; scenarios and cloud run-artifact storage are not part of this backend slice.
 
 ## Source structure
 

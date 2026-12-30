@@ -4,7 +4,7 @@ import {fixture,request} from './support';
 import {createSeasonRobot} from '../../seasons/registry';
 import {ensureStates,addState,stateName} from '../../contracts/states';
 import {parseDocument} from '../../contracts/model';
-import {configureCloud,saveShared,cloudRobot,cloudLibrary} from '../../ui/cloud';
+import {configureCloud,saveShared,cloudRobot,cloudLibrary,isPosted,postShared} from '../../ui/cloud';
 import {RAPIER,Simulation} from '../../simulation/runtime';
 
 test('hosted saves round-trip the complete season/state design and the reopened robot runs the current engine',async context=>{
@@ -28,7 +28,10 @@ test('hosted saves round-trip the complete season/state design and the reopened 
  draft.field!.sources[0].mode='continuous';draft.field!.sources[0].cooldown=1;
  const canonical=parseDocument(draft),created=await saveShared(canonical);assert.equal(created.revision,1);
  const revised=await saveShared({...created,name:'Hosted round trip'});assert.equal(revised.revision,2);
- assert.ok((await cloudLibrary(undefined,'reefscape-2025')).items.some(row=>row.id===created.id));
+ const listed=async(own:boolean)=>(await cloudLibrary(undefined,'reefscape-2025',own)).items.some(row=>row.id===created.id);
+ assert.deepEqual([await listed(true),await listed(false),isPosted(created.id)],[true,false,false]);
+ await postShared(created.id,2);
+ assert.deepEqual([await listed(true),await listed(false),isPosted(created.id)],[false,true,true]);
  const reopened=await cloudRobot(created.id);assert.deepEqual(reopened,revised);
  assert.deepEqual(reopened.field!.bounciness,{coral:.2,algae:.8});assert.equal(reopened.field!.scoringElements[0].points,9);assert.equal(reopened.field!.scoringElements[0].capacity,7);
  const reopenedLauncher=reopened.subsystems.find(s=>s.id==='launcher')!;

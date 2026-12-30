@@ -376,7 +376,14 @@ dialog.library-dialog{width:1280px;max-width:94vw;height:88vh;max-height:94vh;ov
 .robot-line{cursor:pointer}
 .robot-line:hover td{background:#17325a}
 .robot-line.open td{background:#204576;border-bottom-color:transparent}
-.robot-line .robot-name{display:flex;gap:4px;padding:0;text-align:left;font-size:15px;color:#fff;background:none;overflow-wrap:anywhere}
+.robot-line.private td{background:#2b2158}
+.robot-line.private:hover td{background:#382c70}
+.robot-line.private.open td,.robot-table .robot-details.private td{background:#43367f}
+.robot-line.private td:first-child{box-shadow:inset 4px 0 #b79bff}
+#app .robot-actions .post{background:#b79bff;border-color:#b79bff;color:#1c1140}
+#app .robot-actions .post:hover{background:#cbb6ff}
+.private-tag{display:inline-block;margin-left:8px;padding:2px 6px;border-radius:2px;background:#b79bff;color:#1c1140;font-size:11px}
+.robot-line .robot-name{display:inline-flex;gap:4px;padding:0;text-align:left;font-size:15px;color:#fff;background:none;overflow-wrap:anywhere}
 .robot-line .robot-name i{flex:none;width:16px;font-style:normal;color:#8fbfff}
 .robot-line strong{color:#ffe044;font-variant-numeric:tabular-nums}
 .robot-line small{margin-left:8px;color:#a8c8ef}
@@ -492,6 +499,7 @@ dialog.library-dialog{width:1280px;max-width:94vw;height:88vh;max-height:94vh;ov
 dialog.confirm-dialog{width:420px;padding:20px}
 .confirm-dialog h2{margin:0;font-size:22px;line-height:1.2;overflow-wrap:anywhere}
 .confirm-dialog p{margin:12px 0 20px;font-size:15px;line-height:1.5}
+.confirm-dialog input{margin:16px 0 20px;padding:8px 10px;font-size:15px}
 .confirm-actions{display:flex;justify-content:flex-end;gap:10px}
 .gear-tools{display:none;align-items:center;gap:5px;padding-left:10px;border-left:1px solid #40597e;font-size:13px;color:#deebff}
 .gear-tools>span{margin-right:5px;white-space:nowrap}

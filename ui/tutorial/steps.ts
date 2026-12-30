@@ -24,7 +24,7 @@ export interface Scene {
     clicked:boolean;
     /** What is in a field the user is still typing in. */
     typed(selector:string):string|undefined;
-    /** Robots are saved for the whole team, not only in this browser. */
+    /** Robots are saved on the server and can be posted for the team, not only kept in this browser. */
     shared:boolean;
     /** The user's own robot, if it has changes that a new robot would replace. */
     unsaved?:string;
@@ -289,7 +289,7 @@ export const steps:readonly Step[]=[
         {next:'Done',show:()=>[keyField('stateEdge.key')],text:p=>`Give this one a <b>Key</b> too. If you use the same key as the way up (${key(p.up)}), one tap goes up and the next comes back down.`,todo:p=>badKey(p.down?.key)}),
 
     ...group('Test drive','states',undefined,
-        {next:'Ok',show:()=>[action('save')],text:(_,s)=>`Now is a good time to <b>Save</b>. PolySim does <b>not</b> autosave.<br><br>${s.shared?'All robots are public to members of 7028. Anyone on the team can view, copy and drive them.':'Robots you save in this copy of PolySim stay in this browser.'}`},
+        {next:'Ok',show:()=>[action('save')],text:(_,s)=>`Now is a good time to <b>Save</b>. PolySim does <b>not</b> autosave.<br><br>${s.shared?'Saved robots are private. Post yours from <b>Robots</b> to share it with the team and track its high score.':'Robots you save in this copy of PolySim stay in this browser.'}`},
         {click:'workspace:drive',checks:(_,s)=>[['Drive opened',s.view==='drive']],
             show:p=>[problem(p.robot)?'#validation-summary':'#tab-drive'],hint:p=>problem(p.robot)&&`Something needs fixing first: ${problem(p.robot)}`,
             text:'Your robot should be ready now. Let’s take it for a test drive! Click <b>Drive</b>.'}),
@@ -297,7 +297,7 @@ export const steps:readonly Step[]=[
         {next:'Ok',show:()=>['.station-tools'],text:'<b>Station</b> is where you stand. Pick 1, 2 or 3 to see the field from a different spot.'},
         {next:'Got it',show:()=>[action('restart-drive')],text:'<b>Restart</b> puts the robot and all the game pieces back where they started.'},
         {next:'Ok',show:()=>[action('drive:practice')],text:'<b>Practice</b> has no time limit. You’re in it now.'},
-        {next:'Ok',show:()=>[action('drive:match')],text:'<b>Match</b> counts down 3, 2, 1, then gives you 2:30 to score as much as you can. Each robot’s best score is saved.'},
+        {next:'Ok',show:()=>[action('drive:match')],text:'<b>Match</b> counts down 3, 2, 1, then gives you 2:30 to score as much as you can. Each posted robot’s best score is saved.'},
         {next:'Nice',show:()=>[action('drive:multiplayer')],text:'<b>Multiplayer</b> is for playing with your team, up to 3 against 3.'},
         {next:'Ready',show:()=>['.drivebar'],text:p=>`Drive with <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> and turn with <kbd>←</kbd> <kbd>→</kbd>. Hold ${key(p.collect)} to pick up coral, tap ${key(p.up)} to raise the end effector, and use ${key(p.release)} to score.<br><small>There’s coral on the floor behind you, and more drops when you drive up to a station in the corner.</small>`},
         {centered:true,next:'Start driving',text:'<b>Good luck!</b> If your robot isn’t perfect yet, that’s the whole point of this tool. Try it, change it and try again until you find the right architecture.'}),

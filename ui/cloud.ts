@@ -6,8 +6,8 @@ import {ANY_STATE} from '../contracts/states';
 import {DEFAULT_TARGETING_FREEDOM} from '../contracts/targeting';
 import {pieceTypesFor} from '../seasons/registry';
 export interface Identity {user:{sub:string;email:string;name:string;role:'member'|'admin'};csrfToken:string;expiresAt:string}
-export interface RobotSummary extends HighScore {id:string;name:string;revision:number;seasonId:string;updated:string;createdBy:string;creatorName?:string;subsystems:number;connections:number;runnable:boolean}
-export class ApiError extends Error {constructor(public status:number,public code:string,message:string) {super(message);}}
+export interface RobotSummary extends HighScore {/** Saved but not posted: only its creator can see it. */private?:boolean;id:string;name:string;revision:number;seasonId:string;updated:string;createdBy:string;creatorName?:string;subsystems:number;connections:number;runnable:boolean}
+export class ApiError extends Error {constructor(public status:number,public code:string,message:string,public details?:unknown) {super(message);}}
 let identity: Identity|undefined;
 let supportsPiecePhysics=false;
 let supportsSeasonField=false;
@@ -29,26 +29,35 @@ export async function api<T>(path: string, options: RequestInit={}):Promise<T> {
     if(!identity)throw Error('Sign in required');
     const result=await fetch('/api'+path,{...options,credentials:'same-origin',cache:'no-store',headers:{...(options.body?{'content-type':'application/json'}:{}),...((options.method??'GET')!=='GET'?{'x-csrf-token':identity.csrfToken}:{}),...options.headers}});
     if(result.status===401) {window.dispatchEvent(new Event('polysim:session-expired'));throw new ApiError(401,'UNAUTHENTICATED','Your session expired. Sign in again.');}
-    if(!result.ok) {const data=await result.json().catch(()=>({}));throw new ApiError(result.status,data.error?.code ?? 'UNAVAILABLE',data.error?.message ?? 'Service unavailable. Your local draft is preserved.');}
+    if(!result.ok) {const data=await result.json().catch(()=>({}));throw new ApiError(result.status,data.error?.code ?? 'UNAVAILABLE',data.error?.message ?? 'Service unavailable. Your local draft is preserved.',data.error?.details);}
     return result.status===204?undefined as T:result.json();
 }
 // The shared list can still include a robot for a moment after it is deleted.
 const deleted=new Set<string>();
-export async function cloudLibrary(cursor?:string,seasonId='practice-balls') {
-    const page=await api<{items:RobotSummary[];cursor?:string}>('/robots?limit=50&seasonId='+encodeURIComponent(seasonId)+(cursor?'&cursor='+encodeURIComponent(cursor):''));
+// Posting cannot be undone, so once seen it stays true even if a list lags behind.
+const posted=new Set<string>();
+export const isPosted=(id:string)=>posted.has(id);
+const note=(r:RobotSummary)=>{noteHighScore(r.id,r);if(!r.private)posted.add(r.id);};
+/** One page of the posted robots, or of the player's own private ones. */
+export async function cloudLibrary(cursor?:string,seasonId='practice-balls',own=false) {
+    const page=await api<{items:RobotSummary[];cursor?:string}>('/robots?limit=50&seasonId='+encodeURIComponent(seasonId)+(own?'&private=true':'')+(cursor?'&cursor='+encodeURIComponent(cursor):''));
     const items=page.items.filter(r=>!deleted.has(r.id));
-    for(const r of items)noteHighScore(r.id,r);
+    for(const r of items)note(r);
     return {...page,items};
 }
 export const robotMetadata = new Map<string, RobotSummary>();
-export async function cloudRobot(id:string) {const row=await api<{document:RobotDocument;metadata:RobotSummary}>('/robots/'+encodeURIComponent(id));robotMetadata.set(id,row.metadata);noteHighScore(id,row.metadata);return parseDocument(row.document);}
+export async function cloudRobot(id:string) {const row=await api<{document:RobotDocument;metadata:RobotSummary}>('/robots/'+encodeURIComponent(id));robotMetadata.set(id,row.metadata);note(row.metadata);return parseDocument(row.document);}
 const savedRevisions=new Map<string,number>();
 export function trackRevision(id:string, revision:number) {savedRevisions.set(id,revision);}
 export const sharedRevision=(id:string)=>savedRevisions.get(id);
 export async function deleteShared(id:string) {
     try {await api('/robots/'+encodeURIComponent(id),{method:'DELETE'});}
     catch(e) {if(!(e instanceof ApiError&&e.status===404))throw e;/* Already gone. */}
-    deleted.add(id);savedRevisions.delete(id);robotMetadata.delete(id);forgetHighScore(id);
+    deleted.add(id);savedRevisions.delete(id);robotMetadata.delete(id);posted.delete(id);forgetHighScore(id);
+}
+/** Shows a private robot to the whole team, exactly as this revision was saved. */
+export async function postShared(id:string,expectedRevision:number) {
+    note(await api<RobotSummary>(`/robots/${encodeURIComponent(id)}/post`,{method:'POST',body:JSON.stringify({expectedRevision})}));
 }
 /** Sends a finished match. The server keeps it only if it beats the robot's high score, and says so with `record`. */
 export async function submitScore(id:string,score:number,gear:Gear) {

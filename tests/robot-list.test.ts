@@ -34,5 +34,9 @@ test('only the open robot shows its picture and buttons, and only the creator ca
     assert.doesNotMatch(draw(''),/PICTURE|data-action="(edit|open|copy|delete-robot):/);
     const mine=draw('a');for(const action of ['edit','open','copy','delete-robot'])assert.ok(mine.includes(`data-action="${action}:a"`),action);
     assert.equal(mine.split('PICTURE').length,2);assert.doesNotMatch(mine,/data-action="open:b"/);
+    const buttons=(rest:Partial<RobotRow>)=>robotTable([row('c',{mine:true,...rest})],{key:'name',descending:false},'c','').match(/data-action="[a-z-]+(?=:c")/g)!.map(s=>s.slice(13)).filter(s=>s!=='robot');
+    assert.deepEqual(buttons({private:true}),['edit','open','post','rename','copy','delete-robot']);
+    assert.deepEqual(buttons({posted:true}),['edit','open','copy','delete-robot'],'a posted robot keeps its name');
+    assert.deepEqual(buttons({}),['edit','open','rename','copy','delete-robot'],'robots kept in this browser have nowhere to be posted');
     const other=draw('b');assert.match(other,/data-action="open:b"/);assert.match(other,/data-action="copy:b"/);assert.doesNotMatch(other,/data-action="(edit|delete-robot):b"/);assert.ok(other.includes('&lt;b&gt;'));
 });

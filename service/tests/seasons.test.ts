@@ -19,8 +19,8 @@ test('reefscape robots persist field settings and typed routes, list by season, 
  const created=await f.app.handle(request('/api/robots','POST',{document:doc},{...session,'idempotency-key':randomUUID()}));assert.equal(created.statusCode,201);assert.equal(JSON.parse(created.body).runnable,true);
  const saved=JSON.parse((await f.app.handle(request('/api/robots/'+doc.id,'GET',undefined,session))).body).document;
  assert.equal(saved.seasonId,'reefscape-2025');assert.equal(saved.field.scoringElements[0].points,8);assert.deepEqual(saved.surfaces[0].accepts,['coral','algae']);assert.ok(saved.edges.some((e:any)=>e.pieceType==='algae'));
- const reef=JSON.parse((await f.app.handle(request('/api/robots?seasonId=reefscape-2025','GET',undefined,session))).body);assert.equal(reef.items.length,1);
- const practice=JSON.parse((await f.app.handle(request('/api/robots?seasonId=practice-balls','GET',undefined,session))).body);assert.equal(practice.items.length,0);
+ const reef=JSON.parse((await f.app.handle(request('/api/robots?private=true&seasonId=reefscape-2025','GET',undefined,session))).body);assert.equal(reef.items.length,1);
+ const practice=JSON.parse((await f.app.handle(request('/api/robots?private=true&seasonId=practice-balls','GET',undefined,session))).body);assert.equal(practice.items.length,0);
  const other=createSeasonRobot('practice-balls');other.id=doc.id;
  const changed=await f.app.handle(request('/api/robots/'+doc.id+'/revisions','POST',{document:other,expectedRevision:1},{...session,'idempotency-key':randomUUID()}));assert.equal(changed.statusCode,422);assert.equal(JSON.parse(changed.body).error.code,'SEASON_IMMUTABLE');
 });

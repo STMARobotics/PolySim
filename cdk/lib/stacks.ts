@@ -64,6 +64,7 @@ export class BackendStack extends cdk.Stack {
         route('/api/robots/{robotId}',[api.HttpMethod.DELETE],robots);
         route('/api/robots/{robotId}/revisions',[api.HttpMethod.GET,api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}/revisions/{revision}',[api.HttpMethod.GET],robots);
+        route('/api/robots/{robotId}/post',[api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}/score',[api.HttpMethod.POST],robots);
         route('/api/robots/{robotId}/archive',[api.HttpMethod.PATCH],robots);
         // Match hosting reuses the robots function and table, so it adds no resources of its own.

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {sampleRobot} from '../../seasons/practice';
+import {createSeasonRobot} from '../../seasons/registry';
 import {ensureStates,addState} from '../../contracts/states';
 import {TARGETING_MODES} from '../../contracts/targeting';
 import {fixture,request} from './support';
@@ -29,14 +30,15 @@ test('only the creator can revise a robot; other members can drive and duplicate
     const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),admin=await f.login('admin-sub'),document=sampleRobot();
     assert.equal((await f.app.handle(request('/api/robots','POST',{document},{...owner,...key()}))).statusCode,201);
     const path=`/api/robots/${document.id}`;
+    assert.equal((await f.app.handle(request(path+'/revisions','POST',{document:{...document,name:'Owner edit'},expectedRevision:1},{...owner,...key()}))).statusCode,200);
+    assert.equal((await f.post(document.id,owner,2)).statusCode,200);
     const read=await f.app.handle(request(path,'GET',undefined,other));
     assert.equal(read.statusCode,200);
     assert.equal(JSON.parse(read.body).metadata.creatorName,'Member');
-    for(const session of [other,admin])assert.equal((await f.app.handle(request(path+'/revisions','POST',{document:{...document,name:'Changed'},expectedRevision:1},{...session,...key()}))).statusCode,403);
+    for(const session of [other,admin])assert.equal((await f.app.handle(request(path+'/revisions','POST',{document:{...document,name:'Changed'},expectedRevision:2},{...session,...key()}))).statusCode,403);
     const copy={...JSON.parse(read.body).document,id:randomUUID(),name:'My copy',revision:0};
     assert.equal((await f.app.handle(request('/api/robots','POST',{document:copy},{...other,...key()}))).statusCode,201);
     assert.equal(JSON.parse((await f.app.handle(request(`/api/robots/${copy.id}`,'GET',undefined,other))).body).metadata.createdBy,'other-sub');
-    assert.equal((await f.app.handle(request(path+'/revisions','POST',{document:{...document,name:'Owner edit'},expectedRevision:1},{...owner,...key()}))).statusCode,200);
     const list=JSON.parse((await f.app.handle(request('/api/robots','GET',undefined,other))).body);
     assert.equal(list.items.find((r:{id:string})=>r.id===document.id).creatorName,'Member');
 });
@@ -104,14 +106,17 @@ test('well-formed non-runnable drafts are saved with validation status; old surf
 test('list endpoints paginate, restrict cursors to this team and bound request limits',async()=>{
     const f=fixture(),session=await f.login();
     for(let i=0;i<3;i++)await f.app.handle(request('/api/robots','POST',{document:sampleRobot()},{...session,...key()}));
-    const first=JSON.parse((await f.app.handle(request('/api/robots?limit=2','GET',undefined,session))).body);assert.equal(first.items.length,2);assert.ok(first.cursor);
-    const second=JSON.parse((await f.app.handle(request('/api/robots?limit=2&cursor='+first.cursor,'GET',undefined,session))).body);assert.equal(second.items.length,1);assert.equal(new Set([...first.items,...second.items].map(r=>r.id)).size,3);
+    const first=JSON.parse((await f.app.handle(request('/api/robots?private=true&limit=2','GET',undefined,session))).body);assert.equal(first.items.length,2);assert.ok(first.cursor);
+    const second=JSON.parse((await f.app.handle(request('/api/robots?private=true&limit=2&cursor='+first.cursor,'GET',undefined,session))).body);
+    for(const [q,who] of [['',session],['private=true&',await f.login('other-sub')]] as const)assert.equal((await f.app.handle(request(`/api/robots?${q}cursor=${first.cursor}`,'GET',undefined,who))).statusCode,400,'a cursor only works in its own list');assert.equal(second.items.length,1);assert.equal(new Set([...first.items,...second.items].map(r=>r.id)).size,3);
     const forged=Buffer.from(JSON.stringify({pk:'TEAM#other#ROBOT#x',sk:'METADATA',gsi1pk:'OTHER',gsi1sk:'x'})).toString('base64url');
     for(const q of ['limit=1000','limit=0','limit=NaN','cursor='+forged,'cursor=bad','seasonId=unknown'])assert.equal((await f.app.handle(request('/api/robots?'+q,'GET',undefined,session))).statusCode,400);
 });
 test('archive and restore require configured admin subjects, preserve history and prevent edits while archived',async()=>{
     const f=fixture(),member=await f.login(),admin=await f.login('admin-sub'),document=sampleRobot();await f.app.handle(request('/api/robots','POST',{document},{...member,...key()}));
     const path=`/api/robots/${document.id}/archive`,body={archived:true,expectedRevision:1};
+    assert.equal((await f.app.handle(request(path,'PATCH',body,admin))).statusCode,404,'administrators cannot see private robots either');
+    await f.post(document.id,member);
     assert.equal((await f.app.handle(request(path,'PATCH',body,member))).statusCode,403);
     assert.equal((await f.app.handle(request(path,'PATCH',body,admin))).statusCode,200);
     assert.equal((await f.app.handle(request(`/api/robots/${document.id}/revisions`,'POST',{document,expectedRevision:1},{...member,...key()}))).statusCode,409);
@@ -130,6 +135,7 @@ test('only the creator can delete a robot, and deleting removes every version fo
     const send=(p:string,method:string,body:unknown,session:Record<string,string>)=>f.app.handle(request(p,method,body,{...session,...key()}));
     for(const d of [document,kept])assert.equal((await send('/api/robots','POST',{document:d},owner)).statusCode,201);
     for(let revision=1;revision<30;revision++)assert.equal((await send(path+'/revisions','POST',{document:{...document,name:'Version '+(revision+1)},expectedRevision:revision},owner)).statusCode,200);
+    assert.equal((await f.post(document.id,owner,30)).statusCode,200);await send('/api/robots/'+kept.id+'/post','POST',{expectedRevision:1},owner);
     for(const session of [other,admin])assert.equal((await send(path,'DELETE',undefined,session)).statusCode,403);
     assert.equal((await f.app.handle(request(path,'DELETE',undefined,{cookie:owner.cookie}))).statusCode,403,'the anti-forgery token is required');
     assert.equal((await f.app.handle(request(path,'DELETE'))).statusCode,401);
@@ -162,30 +168,29 @@ test('a deleted robot can be saved again from an exported file, even with the sa
     assert.equal((await f.app.handle(request('/api/robots/'+document.id,'GET',undefined,session))).statusCode,200);
 });
 test('an archived robot cannot be deleted, and Load more still works after the last robot on a page is deleted',async()=>{
-    const f=fixture(),member=await f.login(),admin=await f.login('admin-sub'),docs=[sampleRobot(),sampleRobot(),sampleRobot()];
-    for(const document of docs){await f.app.handle(request('/api/robots','POST',{document},{...member,...key()}));await new Promise(done=>setTimeout(done,2));}
+    const f=fixture(),member=await f.login(),admin=await f.login('admin-sub'),docs=['A','B','C'].map(name=>({...sampleRobot(),name}));
+    for(const document of docs){await f.app.handle(request('/api/robots','POST',{document},{...member,...key()}));await f.post(document.id,member);await new Promise(done=>setTimeout(done,2));}
     const list=async(q:string)=>JSON.parse((await f.app.handle(request('/api/robots?limit=2'+q,'GET',undefined,member))).body),first=await list('');
     await f.app.handle(request('/api/robots/'+first.items[1].id,'DELETE',undefined,member));
     assert.deepEqual((await list('&cursor='+first.cursor)).items.map((r:{id:string})=>r.id),[docs[0].id]);
     await f.app.handle(request(`/api/robots/${docs[0].id}/archive`,'PATCH',{archived:true,expectedRevision:1},admin));
     assert.equal((await f.app.handle(request('/api/robots/'+docs[0].id,'DELETE',undefined,member))).statusCode,409);
 });
-test('a robot keeps only its best match, whoever drove it, and saving or archiving never touches it',async()=>{
+test('a robot keeps only its best match, whoever drove it, and only once it is posted',async()=>{
     const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),admin=await f.login('admin-sub'),document=sampleRobot(),path='/api/robots/'+document.id;
     const post=async(p:string,body:unknown,session:Record<string,string>)=>{const r=await f.app.handle(request(p,'POST',body,{...session,...key()}));return {status:r.statusCode,body:JSON.parse(r.body)};};
     const score=(value:unknown,gear:unknown='R1',session=owner)=>post(path+'/score',{score:value,gear},session);
     const listed=async()=>JSON.parse((await f.app.handle(request('/api/robots','GET',undefined,other))).body).items[0];
     assert.equal((await score(5)).status,404,'only saved robots can have one');
-    await post('/api/robots',{document},owner);const updated=(await listed()).updated;
+    await post('/api/robots',{document},owner);assert.equal((await score(5)).body.error.code,'NOT_POSTED');assert.equal((await score(5,'R1',other)).status,404);
+    await f.post(document.id,owner);const updated=(await listed()).updated;
     assert.deepEqual((await score(0)).body,{record:false},'zero is not a high score');
     assert.deepEqual((await score(12)).body,{record:true,highScore:12,highScoreBy:'Member',highScoreGear:'R1'});
     for(const lower of [11,12])assert.deepEqual((await score(lower,'R2',other)).body,{record:false,highScore:12,highScoreBy:'Member',highScoreGear:'R1'});
     assert.equal((await score(30,'R3',other)).body.record,true);
     const row=await listed();assert.equal(row.highScore,30);assert.equal(row.highScoreGear,'R3');assert.equal(row.updated,updated,'a match is not an edit');
-    const saved=await post(path+'/revisions',{document:{...document,name:'Renamed'},expectedRevision:1},owner);assert.equal(saved.status,200);
-    const revised=await listed();assert.equal(revised.name,'Renamed');assert.equal(revised.revision,2);assert.equal(revised.highScore,30);assert.equal(revised.createdBy,'member-sub');
     for(const archived of [true,false]) {
-        assert.equal((await f.app.handle(request(path+'/archive','PATCH',{archived,expectedRevision:2},admin))).statusCode,200);
+        assert.equal((await f.app.handle(request(path+'/archive','PATCH',{archived,expectedRevision:1},admin))).statusCode,200);
         assert.equal((await score(archived?99:30)).body.record,false);
     }
     assert.equal((await listed()).highScore,30);
@@ -193,14 +198,13 @@ test('a robot keeps only its best match, whoever drove it, and saving or archivi
     assert.equal((await f.app.handle(request(path+'/score','POST',{score:99,gear:'R1'},{cookie:owner.cookie}))).statusCode,403,'the anti-forgery token is required');
     assert.equal((await f.app.handle(request(path+'/score','POST',{score:99,gear:'R1'}))).statusCode,401);
 });
-test('matches that finish together, or during a save, leave the best score on the newest revision',async()=>{
+test('matches that finish together leave the best score, and none brings back a deleted robot',async()=>{
     const f=fixture(),session=await f.login(),document=sampleRobot(),path='/api/robots/'+document.id;
     const post=(p:string,body:unknown)=>f.app.handle(request(p,'POST',body,{...session,...key()}));
-    await post('/api/robots',{document});
-    const [saved,...scored]=await Promise.all([post(path+'/revisions',{document:{...document,name:'Newest'},expectedRevision:1}),...[7,21,14].map(score=>post(path+'/score',{score,gear:'R2'}))]);
-    assert.equal(saved.statusCode,200);for(const r of scored)assert.equal(r.statusCode,200);
+    await post('/api/robots',{document});await f.post(document.id,session);
+    for(const r of await Promise.all([7,21,14].map(score=>post(path+'/score',{score,gear:'R2'}))))assert.equal(r.statusCode,200);
     const {metadata}=JSON.parse((await f.app.handle(request(path,'GET',undefined,session))).body);
-    assert.equal(metadata.highScore,21);assert.equal(metadata.name,'Newest');assert.equal(metadata.revision,2);
+    assert.equal(metadata.highScore,21);
     // A better score, or a delete, that lands between the check and the write wins.
     const commit=f.store.transaction.bind(f.store);
     f.store.transaction=async writes=>{f.store.transaction=commit;await post(path+'/score',{score:50,gear:'R3'});await commit(writes);};
@@ -208,4 +212,66 @@ test('matches that finish together, or during a save, leave the best score on th
     f.store.transaction=async writes=>{f.store.transaction=commit;await f.app.handle(request(path,'DELETE',undefined,session));await commit(writes);};
     assert.equal((await post(path+'/score',{score:60,gear:'R1'})).statusCode,404);
     assert.equal((await f.app.handle(request(path,'GET',undefined,session))).statusCode,404,'a late score does not bring a deleted robot back');
+});
+test('a saved robot is visible only to its creator until it is posted, and a posted robot never changes',async()=>{
+    const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),admin=await f.login('admin-sub'),document={...sampleRobot(),name:'Rover'},path='/api/robots/'+document.id;
+    const send=async(p:string,method:string,body:unknown,session:Record<string,string>)=>{const r=await f.app.handle(request(p,method,body,{...session,...key()}));return {status:r.statusCode,body:r.body?JSON.parse(r.body):undefined};};
+    const ids=async(q:string,session:Record<string,string>)=>(await send('/api/robots'+q,'GET',undefined,session)).body.items.map((r:{id:string})=>r.id);
+    await send('/api/robots','POST',{document},owner);
+    for(const session of [other,admin]) {
+        for(const [p,method,body] of [[path,'GET'],[path+'/revisions','GET'],[path+'/revisions/1','GET'],[path+'/revisions','POST',{document,expectedRevision:1}],[path+'/post','POST',{expectedRevision:1}],[path+'/score','POST',{score:5,gear:'R1'}],[path,'DELETE']] as const)
+            assert.equal((await send(p,method,body,session)).status,404,method+' '+p);
+        assert.deepEqual(await ids('?private=true',session),[]);
+    }
+    assert.deepEqual(await ids('?private=true',owner),[document.id]);assert.deepEqual(await ids('',owner),[]);
+    assert.equal((await send(path+'/revisions','POST',{document,expectedRevision:1},owner)).status,200,'private robots can be revised');
+    assert.equal((await f.post(document.id,owner,1)).statusCode,409,'only the version the user saw is posted');
+    const posted=await send(path+'/post','POST',{expectedRevision:2},owner);assert.equal(posted.status,200);assert.equal(posted.body.private,false);assert.ok(!('gsi1pk' in posted.body));
+    assert.equal((await f.post(document.id,owner,2)).statusCode,200,'a retry succeeds');
+    assert.deepEqual(await ids('?private=true',owner),[]);assert.deepEqual(await ids('',other),[document.id]);
+    assert.equal((await send(path,'GET',undefined,other)).status,200);
+    const changed=await send(path+'/revisions','POST',{document:{...document,name:'Renamed'},expectedRevision:2},owner);
+    assert.equal(changed.status,409);assert.equal(changed.body.error.code,'POSTED');
+    assert.equal((await send(path,'GET',undefined,owner)).body.document.name,'Rover');
+    assert.equal((await f.app.handle(request(path+'/post','POST',{expectedRevision:2},{cookie:owner.cookie}))).statusCode,403,'the anti-forgery token is required');
+});
+test('posted names are unique within a season, and the answer says whose robot has the name',async()=>{
+    const f=fixture(),owner=await f.login(),other=await f.login('other-sub');
+    const save=async(name:string,session=owner,make=sampleRobot)=>{const document={...make(),name};assert.equal((await f.app.handle(request('/api/robots','POST',{document},{...session,...key()}))).statusCode,201,'private names can repeat');return document.id;};
+    const post=async(id:string,session=owner)=>{const r=await f.post(id,session);return r.statusCode===200?'posted':JSON.parse(r.body).error.details;};
+    const first=await save('Rover');assert.equal(await post(first),'posted');
+    for(const name of ['Rover','  rover ','ROVER'])assert.deepEqual(await post(await save(name)),{mine:true,suggestion:name.trim()+' v2'});
+    assert.deepEqual(await post(await save('Rover',other),other),{mine:false});
+    assert.equal(await post(await save('Rover v2')),'posted');
+    assert.deepEqual(await post(await save('Rover')),{mine:true,suggestion:'Rover v3'});assert.deepEqual(await post(await save('Rover v2')),{mine:true,suggestion:'Rover v3'});
+    const long='x'.repeat(100);await post(await save(long));assert.equal((await post(await save(long)) as {suggestion:string}).suggestion,'x'.repeat(97)+' v2');
+    assert.equal(await post(await save('Rover',owner,()=>createSeasonRobot('reefscape-2025'))),'posted','another season has its own names');
+    // Every posted robot has a name to hold, since one without a name cannot be saved.
+    assert.equal((await f.app.handle(request('/api/robots','POST',{document:{...sampleRobot(),name:' '}},{...owner,...key()}))).statusCode,422);
+    // Deleting frees the name.
+    const next=await save('Rover');await f.app.handle(request('/api/robots/'+first,'DELETE',undefined,owner));assert.equal(await post(next),'posted');
+    // Two posts at once: one wins, even though neither is listed yet when the other looks.
+    const pair=[await save('Twin'),await save('Twin',other)],results=await Promise.all([post(pair[0]),post(pair[1],other)]);
+    assert.equal(results.filter(r=>r==='posted').length,1);assert.equal((results.find(r=>r!=='posted') as {mine:boolean}).mine,false);
+});
+test('robots from before posting existed stay posted, frozen and unique by name',async()=>{
+    const f=fixture(),owner=await f.login(),other=await f.login('other-sub'),document={...sampleRobot(),name:'Classic'},path='/api/robots/'+document.id;
+    await f.app.handle(request('/api/robots','POST',{document},{...owner,...key()}));await f.post(document.id,owner);
+    // What such a robot looks like in the table: no private or posted attribute, and no held name.
+    for(const [k,row] of f.store.rows) {if(row.sk==='METADATA'){delete row.private;delete row.posted;}if(row.pk.includes('#ROBOTNAMES#'))f.store.rows.delete(k);}
+    assert.equal((await f.app.handle(request(path,'GET',undefined,other))).statusCode,200);
+    assert.equal((await f.app.handle(request(path+'/revisions','POST',{document,expectedRevision:1},{...owner,...key()}))).statusCode,409);
+    assert.equal(JSON.parse((await f.app.handle(request(path+'/score','POST',{score:8,gear:'R1'},other))).body).record,true);
+    const copy={...sampleRobot(),name:'classic'};await f.app.handle(request('/api/robots','POST',{document:copy},{...other,...key()}));
+    assert.deepEqual(JSON.parse((await f.post(copy.id,other)).body).error.details,{mine:false});
+    assert.equal((await f.app.handle(request(path,'DELETE',undefined,owner))).statusCode,204);assert.equal((await f.post(copy.id,other)).statusCode,200);
+});
+test('a save or delete that races with posting cannot change the posted robot or strand its name',async()=>{
+    const f=fixture(),session=await f.login(),commit=f.store.transaction.bind(f.store);
+    for(const act of [(d:{id:string})=>request('/api/robots/'+d.id+'/revisions','POST',{document:{...d,name:'Late'},expectedRevision:1},{...session,...key()}),(d:{id:string})=>request('/api/robots/'+d.id,'DELETE',undefined,session)]) {
+        const document={...sampleRobot(),name:'Racer '+randomUUID()};await f.app.handle(request('/api/robots','POST',{document},{...session,...key()}));
+        f.store.transaction=async writes=>{f.store.transaction=commit;assert.equal((await f.post(document.id,session)).statusCode,200);await commit(writes);};
+        assert.equal((await f.app.handle(act(document))).statusCode,409);
+        assert.equal(JSON.parse((await f.app.handle(request('/api/robots/'+document.id,'GET',undefined,session))).body).document.name,document.name);
+    }
 });

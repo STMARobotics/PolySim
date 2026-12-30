@@ -1,6 +1,6 @@
 import {Multiplayer} from './multiplayer';
 import {DriveGears} from './drive-gear';
-import {ask,confirmAction} from './confirm';
+import {ask,askName,confirmAction} from './confirm';
 import {highScoreOf,noteHighScore,forgetHighScore} from './high-scores';
 import {robotTable,nextSort,type RobotRow,type Sort,type SortKey} from './robot-list';
 import {Countdown,matchClock,runTicks,type DriveMode} from './drive-mode';
@@ -25,7 +25,7 @@ import { Viewport } from './viewport';
 import { esc, GraphView } from './graph-view';
 import { stateGraph } from './graph-model';
 import { download, draftUnsaved, readDraft, readRobots, readRuns, saveDraft, saveHighScore, saveRobot, saveRun, removeRobot, type SavedRun, readCloudRevisions, writeCloudRevision, removeCloudRevision } from './storage';
-import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, saveShared, sharedRevision, signedInUser, submitScore, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
+import { cloudEnabled, cloudLibrary, cloudRobot, deleteShared, isPosted, postShared, saveShared, sharedRevision, signedInUser, submitScore, trackRevision, signOut, ApiError, robotMetadata, type RobotSummary } from './cloud';
 import { metricsCSV } from './report';
 import { normalizeBinding, bindingLabel } from '../contracts/bindings';
 import { placeNodes } from './editor-model';
@@ -134,6 +134,7 @@ const commit = (change: (d: RobotDocument) => void) => {
         toast('Duplicate this robot to make changes, or return to Edit.');
         return;
     }
+    if (!dirty && isPosted(doc.id)) toast('This robot is posted, so saving your changes makes a new private robot.');
     undo.push(clone(doc));
     if (undo.length > 60)
         undo.shift();
@@ -364,7 +365,8 @@ worker.onmessage = ({ data }: {
             }
             if (matchFinished() && scoredRun !== activeRunId) {
                 scoredRun = activeRunId;
-                void recordScore(runDocument!, runGear!, snapshot.score);
+                // Only posted robots have a high score.
+                if (!cloudEnabled() || isPosted(runDocument!.id)) void recordScore(runDocument!, runGear!, snapshot.score);
             }
             if (!snapshot.running || performance.now() - lastUI > 100) {
                 lastUI = performance.now();
@@ -426,7 +428,7 @@ function load(next: RobotDocument, editable = !cloudEnabled() || (!sharedRevisio
     graph.fit();
 }
 function start(replay?: InputFrame[], endTick?: number) {
-    // A match's score goes to the saved robot, so changes that are not saved can only be practiced.
+    // Matches are for saved robots, so changes that are not saved can only be practiced.
     if (!replay && driveMode === 'match' && unsaved()) driveMode = 'practice';
     const errors = validate(doc).filter(i => i.level === 'error');
     if (errors.length) {
@@ -482,7 +484,7 @@ function renderShell() {
     $('.project-actions').querySelectorAll<HTMLElement>('[data-action=save],[data-action=undo],[data-action=redo]').forEach(b=>b.classList.toggle('hidden',!robotEditable));
     const sourceSelected=inspectorScope==='field'&&doc.field!.sources.some(s=>s.id===selected);if(sourceSelected&&transformMode!=='translate'){transformMode='translate';viewport?.setTransformMode('translate');}
     $('#robot-title').textContent = doc.name;
-    $('#save-status').textContent = saving ? 'Saving…' : dirty ? (cloudEnabled() ? 'Unsynced' : 'Draft') : cloudEnabled() ? (sharedRevision(doc.id) ? `Saved · rev ${sharedRevision(doc.id)}` : 'Local draft') : 'Saved';
+    $('#save-status').textContent = saving ? 'Saving…' : dirty ? (cloudEnabled() ? 'Unsynced' : 'Draft') : cloudEnabled() ? (isPosted(doc.id) ? 'Posted' : sharedRevision(doc.id) ? `Saved · rev ${sharedRevision(doc.id)}` : 'Local draft') : 'Saved';
     $<HTMLButtonElement>('[data-action="save"]').disabled = !robotEditable || mode !== 'edit' || !!saving;
     $<HTMLButtonElement>('[data-action="undo"]').disabled = !undo.length || mode !== 'edit';
     $<HTMLButtonElement>('[data-action="redo"]').disabled = !redo.length || mode !== 'edit';
@@ -501,7 +503,7 @@ function renderShell() {
     });
     $('#workspace').dataset.drive=driveMode;
     const {highScore,highScoreBy,highScoreGear}=highScoreOf(doc.id);
-    $('#best-score').innerHTML=highScore?`<strong>${highScore}</strong> ${highScoreGear} · ${esc(highScoreBy??'')}`:'None yet';
+    $('#best-score').innerHTML=highScore?`<strong>${highScore}</strong> ${highScoreGear} · ${esc(highScoreBy??'')}`:cloudEnabled()&&!isPosted(doc.id)?'Post robot to track':'None yet';
     $('#best-score').title=highScore?$('#best-score').textContent!:'';
     $('#mp-tools').classList.toggle('hidden',activeView!=='drive'||!multiplayer.playing);
     $('#mp-tools').innerHTML=multiplayer.session?.hosting?button('mp:end','End match','text-button'):button('mp:leave','Leave match','text-button');
@@ -743,16 +745,24 @@ async function showLibrary() {
         robotsNote='';drawRobots();return;
     }
     drawRobots();
-    const me=signedInUser()!,rows=new Map<string,RobotRow>();let cursor:string|undefined;
-    try {
-        // Sorting needs every robot. Each page holds 50 and shows as soon as it arrives.
+    const me=signedInUser()!,rows=new Map<string,RobotRow>();let loading=2;
+    // Sorting needs every robot. Each page holds 50 and shows as soon as it arrives.
+    const fetchAll=async(own:boolean)=>{
+        let cursor:string|undefined;
         do {
-            const page=await cloudLibrary(cursor,librarySeason);
+            const page=await cloudLibrary(cursor,librarySeason,own);
             if(request!==libraryRequest)return;
-            for(const r of page.items){robotMetadata.set(r.id,r);rows.set(r.id,{id:r.id,revision:r.revision,name:r.name,creator:r.creatorName||(r.createdBy===me.sub?me.name:'Unknown'),updated:r.updated,subsystems:r.subsystems,mine:r.createdBy===me.sub,...highScoreOf(r.id)});}
-            cursor=page.cursor;robotRows=[...rows.values()];robotsNote=cursor?'Loading more…':'';
+            for(const r of page.items) {
+                const hidden=!isPosted(r.id);
+                robotMetadata.set(r.id,r);rows.set(r.id,{id:r.id,revision:r.revision,name:r.name,creator:r.creatorName||(r.createdBy===me.sub?me.name:'Unknown'),updated:r.updated,subsystems:r.subsystems,mine:r.createdBy===me.sub,private:hidden,posted:!hidden,...highScoreOf(r.id)});
+            }
+            cursor=page.cursor;if(!cursor)loading--;
+            robotRows=[...rows.values()];robotsNote=loading?'Loading…':'';
             drawRobots();
         } while(cursor);
+    };
+    try {
+        await Promise.all([fetchAll(true),fetchAll(false)]);
         renderShell();
     } catch(e) {
         if(request!==libraryRequest)return;
@@ -780,11 +790,54 @@ async function showPreview() {
     const target=document.querySelector<HTMLElement>('[data-preview]');
     if(target?.dataset.preview===row.id)target.innerHTML=preview;
 }
+/** Shows a private robot to the team. A name that is taken sends the user back to the list to rename it. */
+async function postRobot(target: HTMLButtonElement, robotId: string) {
+    const row=robotRows.find(r=>r.id===robotId);if(!row)return;
+    const unsaved=doc.id===robotId&&dirty?' Your unsaved changes are not included.':'';
+    if(await ask(`Post “${row.name}” publicly?`,'Your whole team can see, drive and copy it, and it can set high scores. Once posted, it can’t be changed or renamed.'+unsaved,[['cancel','Cancel','secondary'],['post','Post','primary']])!=='post')return;
+    target.disabled=true;target.textContent='Posting…';
+    try {
+        await postShared(robotId,row.revision);
+        Object.assign(row,{private:false,posted:true,updated:new Date().toISOString()});
+        toast(`“${row.name}” is posted.`);renderShell();
+    } catch(e) {
+        if(e instanceof ApiError&&e.code==='NAME_TAKEN') {
+            const {mine,suggestion}=(e.details??{}) as {mine?:boolean;suggestion?:string};
+            await (mine?ask('Is this a new version?',`You already posted a robot named “${row.name}”. Rename this one first, for example “${suggestion}”.`,[['ok','OK','primary']])
+                :ask('That name is taken',`Someone already posted a robot named “${row.name}”. Rename yours, then post it.`,[['ok','OK','primary']]));
+        } else toast(e instanceof ApiError&&e.status<500?e.message:'The robot could not be posted. Check your connection and try again.');
+    }
+    if($<HTMLDialogElement>('#modal').classList.contains('library-dialog'))drawRobots();
+}
+/** Private robots only. The open robot is renamed too, and keeps any changes that are not saved yet. */
+async function renameRobot(robotId: string) {
+    const row=robotRows.find(r=>r.id===robotId);if(!row)return;
+    const name=await askName('Rename robot',row.name);if(!name)return;
+    try {
+        const open=doc.id===robotId,known=sharedRevision(robotId);let saved:RobotDocument,current=true;
+        if(cloudEnabled()) {
+            const latest=await cloudRobot(robotId);
+            trackRevision(robotId,latest.revision);
+            try {saved=await saveShared({...latest,name});}
+            catch(e) {if(known)trackRevision(robotId,known);throw e;}
+            // An open copy older than the saved one must still conflict when it is saved.
+            current=!open||known===latest.revision;
+            if(current)rememberRevision(saved);else trackRevision(robotId,known??0);
+        } else {
+            const latest=readRobots().find(r=>r.document.id===robotId)!.document;
+            saved={...latest,name,revision:latest.revision+1};saveRobot(saved);
+        }
+        if(open){for(const d of [doc,...undo,...redo])d.name=saved.name;if(current)doc.revision=saved.revision;safeSaveDraft();render();}
+        const cached=previewCache.get(robotId);if(cached?.revision===row.revision)cached.revision=saved.revision;
+        Object.assign(row,{name:saved.name,revision:saved.revision,updated:new Date().toISOString()});
+    } catch(e) {toast(e instanceof ApiError&&e.status<500?e.message:'The robot could not be renamed. Check your connection and try again.');return;}
+    if($<HTMLDialogElement>('#modal').classList.contains('library-dialog'))drawRobots();
+}
 /** Owners only: the server checks too. */
 async function deleteRobot(target: HTMLButtonElement, robotId: string) {
     const shared=cloudEnabled(),name=robotRows.find(r=>r.id===robotId)?.name;
     if(name===undefined)return;
-    if(!await confirmAction(`Delete “${name}”?`,shared?'This deletes the robot and its saved versions for the whole team. You can’t undo it.':'This deletes the robot from this browser. You can’t undo it.','Delete robot'))return;
+    if(!await confirmAction(`Delete “${name}”?`,shared?(isPosted(robotId)?'This deletes the robot and its high score for the whole team. You can’t undo it.':'This deletes the robot and its saved versions. You can’t undo it.'):'This deletes the robot from this browser. You can’t undo it.','Delete robot'))return;
     target.disabled=true;target.textContent='Deleting…';
     try {
         if(shared)await deleteShared(robotId);else removeRobot(robotId);
@@ -805,7 +858,7 @@ function rememberRevision(document: RobotDocument) {
 }
 /** Whether the open robot differs from its saved version, or was never saved. */
 const unsaved = () => robotEditable && (dirty || !(cloudEnabled() ? sharedRevision(doc.id) : readRobots().some(r => r.document.id === doc.id)));
-const askToSave = <T extends string>(answers: Parameters<typeof ask<T>>[2]) => ask('Save your robot?', `“${doc.name}” isn’t saved. Save it to play matches and set a high score.`, answers);
+const askToSave = <T extends string>(answers: Parameters<typeof ask<T>>[2]) => ask('Save your robot?', isPosted(doc.id) ? `You changed “${doc.name}” after posting it. Save your version as a new private robot to play matches.` : `“${doc.name}” isn’t saved. Save it to play matches.`, answers);
 /** True once the robot is saved. */
 function save() {
     if (!saving) {
@@ -814,7 +867,20 @@ function save() {
     }
     return saving;
 }
-async function saveForTeam() {
+/** Makes the open robot a new one, along with every step undo and redo can go back to. */
+function becomeNewRobot() {
+    const old = doc.id, next = id(), gear = driveGears.for(doc);
+    for (const d of [doc, ...undo, ...redo]) { d.id = next; d.revision = 0; }
+    driveGears.set(doc, gear);
+    if (selected === old) selected = doc.id;
+    dirty = simulationDirty = true;
+    safeSaveDraft();
+}
+async function saveForTeam(): Promise<boolean> {
+    const posted = isPosted(doc.id);
+    if (posted && !dirty) { toast('This robot is already saved and posted.'); return true; }
+    // Posted robots never change. The new version is a private robot of its own.
+    if (posted) { becomeNewRobot(); render(); }
     const captured = clone(doc);
     try {
         const saved = await saveShared(captured); rememberRevision(saved);
@@ -823,7 +889,7 @@ async function saveForTeam() {
             dirty = JSON.stringify({...captured, revision:saved.revision}) !== JSON.stringify(doc);
             safeSaveDraft();
         }
-        toast(`Saved shared revision ${saved.revision}.`);
+        toast(posted ? 'Saved as a new private robot. The posted one stays the same.' : saved.revision === 1 ? 'Saved. Only you can see it until you post it from Robots.' : 'Saved.');
         return true;
     } catch (error) {
         dirty = true;
@@ -1025,8 +1091,8 @@ document.addEventListener('click', async e => {
         return;
     }
     if (action === 'save-copy') {
-        close(); doc.id = id(); doc.name += ' copy'; doc.revision = 0; dirty = simulationDirty = true; safeSaveDraft(); render();
-        toast('Copy created. Save it to share it with your team.'); return;
+        close(); becomeNewRobot(); doc.name += ' copy'; safeSaveDraft(); render();
+        toast('Copy created. Save it to keep it.'); return;
     }
     if (action === 'save') {
         if (robotEditable && !saving) await save();
@@ -1152,6 +1218,8 @@ document.addEventListener('click', async e => {
         } catch (error) {toast(error instanceof Error ? error.message : 'Unable to open robot.');}
         return;
     }
+    if (action.startsWith('post:')) { await postRobot(target, action.slice(5)); return; }
+    if (action.startsWith('rename:')) { await renameRobot(action.slice(7)); return; }
     if (action.startsWith('delete-robot:')) { await deleteRobot(target, action.slice(13)); return; }
     if (action === 'results') {
         if (mode === 'running') {
