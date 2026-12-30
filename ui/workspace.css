@@ -114,10 +114,6 @@ button:hover{background:#203455}
 .viewport-caption{top:12px;left:12px}
 .view-tag{font-size:13px;letter-spacing:.04em;padding:3px 7px;border-radius:2px;color:#ffd960;border-color:#8b7330;background:#231f1ac9}
 .view-tag.live{color:#ffa1ac;border-color:#b24359;background:#411a29c9}
-.runtime-hud{top:12px;right:12px;padding:7px 11px;gap:20px;background:#101c30e6;border:1px solid #335880;border-top:2px solid #f34855;border-radius:2px}
-.runtime-hud small{font-size:13px;line-height:1;letter-spacing:.03em;margin-bottom:4px;color:#8cadd7}
-.runtime-hud strong{font-size:24px;line-height:1;color:#f0f5ff}
-.runtime-hud em{font-size:13px;margin-left:3px}
 .viewport-hint{font-size:13px;line-height:1;padding:4px 6px;left:12px;bottom:12px;border-radius:2px;background:#0f1b2bd9;color:#a2c8fb}
 .viewport-hint:empty{display:none}
 .drivebar{height:34px;min-height:34px;padding:0 12px;gap:16px;background:#0d192c;border-top:1px solid #2e4d77;font-size:13px}
@@ -181,7 +177,7 @@ th{background:#183150;color:#84b4f3}
 ::-webkit-scrollbar-track{background:#0e192c}::-webkit-scrollbar-thumb{background:#2c4f7d;border-radius:2px}
 @media(min-width:1600px){.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:900px){.compact-header{gap:9px;padding:0 9px}.compact-header h1{max-width:19vw;font-size:13px}.compact-header .save-status{display:none}.compact-header .project-actions{gap:4px}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{padding:4px 7px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.graph-toolbar .selection-name{display:none}.graph-actions .text-button{font-size:13px;padding:3px 6px}.selection-name{font-size:13px}.inspector-section{padding:8px 10px}}
-@media(max-width:620px){.compact-header h1{display:none}.compact-header .brand{font-size:21px;gap:5px}.compact-header .brand-mark{width:22px;height:24px}.compact-header .icon-button{display:none}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{font-size:13px;padding:4px 6px}.workspace-nav{padding:0 8px;height:33px}.workspace-nav button{flex:1;min-width:0;padding:0 10px;font-size:14px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.viewport-toolbar,.graph-toolbar{padding:0 8px;gap:6px}.viewport-toolbar .selection-name{display:none}.viewport-toolbar #properties-show{margin-left:auto}.runtime-hud{gap:14px;padding:6px 9px;right:8px;top:8px}.runtime-hud strong{font-size:21px}.runtime-hud small{font-size:13px}.drivebar{gap:7px;padding:0 8px}.drive-keys kbd{font-size:13px;padding:3px}.action-control{font-size:13px;padding:3px}.robot-tools{gap:3px;padding:5px 7px}.panel-title{padding:0 9px}.panel-title .text-button{font-size:13px;padding:3px 4px}.station-tools{font-size:13px}.station-tools button{width:28px}}
+@media(max-width:620px){.compact-header h1{display:none}.compact-header .brand{font-size:21px;gap:5px}.compact-header .brand-mark{width:22px;height:24px}.compact-header .icon-button{display:none}.compact-header .project-actions .secondary,.compact-header .project-actions .primary{font-size:13px;padding:4px 6px}.workspace-nav{padding:0 8px;height:33px}.workspace-nav button{flex:1;min-width:0;padding:0 10px;font-size:14px}.workspace[data-view=edit]{grid-template-columns:minmax(0,1fr) var(--inspector)}.workspace[data-view=edit][data-properties=hidden]{grid-template-columns:minmax(0,1fr)}.viewport-toolbar,.graph-toolbar{padding:0 8px;gap:6px}.viewport-toolbar .selection-name{display:none}.viewport-toolbar #properties-show{margin-left:auto}.drivebar{gap:7px;padding:0 8px}.drive-keys kbd{font-size:13px;padding:3px}.action-control{font-size:13px;padding:3px}.robot-tools{gap:3px;padding:5px 7px}.panel-title{padding:0 9px}.panel-title .text-button{font-size:13px;padding:3px 4px}.station-tools{font-size:13px}.station-tools button{width:28px}}
 
 /* Primary colors define every workspace surface, with pale inputs for legibility. */
 :root{--bg:#08295e;--panel:#103d80;--border:#3776c2;--muted:#b8d3ff;--gold:#ffe044;--red:#df263b;color:#fff;font-size:13px;background:#08295e}
@@ -239,8 +235,7 @@ input,select,.field input,.field select,.inspector-section input,.inspector-sect
 .station-tools button[aria-pressed=true]{background:#ffe044;border-color:#ffe044;color:#15356d;font-weight:750}
 .drivebar,.statusbar{background:#073477;border-color:#538de1;color:#d4e7ff}
 .statusbar{border-top:2px solid #df263b;height:24px}
-.valid-text{color:#ffe044}.runtime-hud{background:#083373ed;border-color:#5992e7;border-top:3px solid #df263b}
-.runtime-hud strong{font-size:24px;color:#ffe044}.runtime-hud small{color:#deebff}
+.valid-text{color:#ffe044}
 .action-control kbd,.drive-keys kbd{background:#ffe044;border-color:#ffe044;color:#10316b}
 .action-control.held{background:#db253c;color:#fff}.viewport-hint{background:#073477ed;color:#ffea83;border-left:3px solid #df263b}
 .view-tag{background:#ffe044;color:#113571;border-color:#ffe044}.view-tag.live{background:#d4263c;color:#fff;border-color:#ff7b8c}
@@ -292,7 +287,7 @@ input,select,.field input,.field select,.inspector-section input,.inspector-sect
 .graph-panel,#graph{background:#0c192e}
 .graph-node>rect:first-of-type{fill:#18365f;stroke:#487bb3}.graph-node.selected>rect:first-of-type{fill:#214979;stroke:#ffe044}
 .graph-edge rect{fill:#122843;stroke:#42638d}.graph-edge text{fill:#ffdc57}
-.drivebar,.statusbar{background:#111f37;border-color:#325d94}.runtime-hud{background:#122640ed;border-color:#3c679d;border-top:3px solid #df263b}
+.drivebar,.statusbar{background:#111f37;border-color:#325d94}
 .action-control kbd,.drive-keys kbd{background:#203958;border-color:#7083a7;color:#ffe044}
 .workspace[data-view=graph]{grid-template-columns:minmax(0,1fr) var(--inspector)}
 .workspace[data-view=graph]>.graph-panel{display:flex;grid-area:1/1}
@@ -446,7 +441,6 @@ dialog.library-dialog{width:1280px;max-width:94vw;height:88vh;max-height:94vh;ov
 [data-view=drive] .drive-modes{display:flex;gap:2px;padding-left:8px;border-left:1px solid #40597e}
 #app .drive-modes button{font-size:19px;min-height:26px;padding:3px 10px;color:#c6dcfa}
 #app .drive-modes [aria-pressed=true]{color:#12223d;background:#ffe044}
-#app #hud-time{font-variant-numeric:tabular-nums}
 @media(max-width:750px){
     #app .viewport-toolbar{height:auto;flex-wrap:wrap;padding:4px 6px;gap:5px}
     #app .edit-tools,#app .transform-tools{flex-wrap:wrap}
@@ -488,9 +482,28 @@ dialog.library-dialog{width:1280px;max-width:94vw;height:88vh;max-height:94vh;ov
 .mp-score{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0}
 .mp-score>div{padding:10px;text-align:center;background:var(--alliance)}.mp-score strong{display:block;font-size:44px;line-height:1.1;color:#fff}
 .multiplayer table{width:100%;border-collapse:collapse}.multiplayer th,.multiplayer td{padding:6px 8px;text-align:left}.multiplayer tbody td:first-child{border-left:4px solid var(--alliance)}
-.alliance-score{display:none}
-[data-drive=multiplayer] .solo-score{display:none}[data-drive=multiplayer] .alliance-score{display:block}
-.runtime-hud .hud-blue strong{color:#7db5ff}.runtime-hud .hud-red strong{color:#ff8a97}
+/* The score bug. Its sides use FIRST's own blue and red. */
+.score-bug{position:absolute;z-index:2;top:12px;left:50%;transform:translateX(-50%);display:grid;grid-template:52px/1fr auto 1fr;color:#fff;white-space:nowrap;pointer-events:none;filter:drop-shadow(0 4px 8px #000a)}
+.score-bug.hidden{display:none}
+.score-bug>div{display:flex;align-items:center}
+#app .score-bug :is(span,strong,.bug-clock,i){font-weight:800;font-style:normal;line-height:1;letter-spacing:0}
+#app .score-bug span{align-self:stretch;display:flex;align-items:center;padding:0 14px 0 24px;font-size:16px;letter-spacing:.06em;text-transform:uppercase;background:#0003}
+#app .score-bug strong{flex:1;min-width:92px;padding:0 12px;font-size:38px;text-align:center}
+.bug-blue{background:#0066b3;clip-path:polygon(0 0,100% 0,100% 100%,12px 100%)}
+.bug-red{background:#ed1c24;clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,0 100%)}
+#app .score-bug .bug-red span{padding:0 24px 0 14px}
+#app .score-bug .bug-clock{justify-content:center;width:116px;height:60px;padding-bottom:8px;font-size:32px;background:#0b1220;border-radius:0 0 4px 4px}
+/* Equal cells keep the clock still as it counts. The font's own equal-width digits have slashed zeros. */
+.bug-clock i{width:.64em;text-align:center}.bug-clock i.colon{width:.3em}
+#app .score-bug .bug-clock.word{font-size:16px;letter-spacing:.05em;text-transform:uppercase}
+@media(max-width:750px){
+    .score-bug{top:8px;grid-template-rows:38px}
+    #app .score-bug span{padding:0 7px 0 13px;font-size:11px}#app .score-bug .bug-red span{padding:0 13px 0 7px}
+    #app .score-bug strong{min-width:50px;padding:0 6px;font-size:25px}
+    #app .score-bug .bug-clock{width:76px;height:43px;padding-bottom:5px;font-size:21px}#app .score-bug .bug-clock.word{font-size:11px}
+    [data-view=drive] .viewport-caption{top:60px}
+}
+
 #app .workspace[data-drive=multiplayer] .station-tools,#app .workspace[data-drive=multiplayer] .restart-drive{display:none!important}
 @media(max-width:520px){.mp-alliances{gap:8px}.multiplayer{padding:12px}}
 #toast{top:auto;right:auto;margin:0;overflow:visible}

@@ -132,7 +132,8 @@ export class Simulation {
     }
     private award(goal:{id:string;points:number},robot?:SimRobot) {
         this.scored++;this.score+=goal.points;
-        const alliance=allianceOf(goal.id);if(alliance)this.scores[alliance]+=goal.points;
+        // A lone robot plays for blue, so goals that belong to nobody count there.
+        const alliance=allianceOf(goal.id) ?? (this.entrants?undefined:'blue');if(alliance)this.scores[alliance]+=goal.points;
         // Points always go to the goal's alliance, but only helping your own counts for a robot.
         if(robot&&(!robot.alliance||robot.alliance===alliance))robot.scored++;
     }
@@ -294,7 +295,7 @@ export class Simulation {
         }
     }
     snapshot(running = false, slow = false, includeRecording = true): Snapshot {
-        return { fieldInventory:this.field.snapshot(),subsystems:this.states.snapshot(), tick: this.tick, running, pose: this.pose(), pieces: [...this.bodies].map(([id, b]) => { const p = b.translation(), q = b.rotation(); return { id,type:this.pieceTypes.get(id),position: [p.x, p.y, p.z], rotation: [q.x, q.y, q.z, q.w] }; }), tokens: this.graph.snapshot(), edgeMetrics: clone(this.graph.metrics), score: this.score, pickups: this.pickups, releases: this.releases, scored: this.scored, escaped: [...this.escaped], cycles: [...this.cycles], log: [...this.log], blocked: [...this.blocked], recording: includeRecording ? clone(this.recording) : [], slow, ...(this.entrants?{scores:{...this.scores},robots:this.robots.map(r=>r.frame())}:{}) };
+        return { fieldInventory:this.field.snapshot(),subsystems:this.states.snapshot(), tick: this.tick, running, pose: this.pose(), pieces: [...this.bodies].map(([id, b]) => { const p = b.translation(), q = b.rotation(); return { id,type:this.pieceTypes.get(id),position: [p.x, p.y, p.z], rotation: [q.x, q.y, q.z, q.w] }; }), tokens: this.graph.snapshot(), edgeMetrics: clone(this.graph.metrics), score: this.score, scores:{...this.scores}, pickups: this.pickups, releases: this.releases, scored: this.scored, escaped: [...this.escaped], cycles: [...this.cycles], log: [...this.log], blocked: [...this.blocked], recording: includeRecording ? clone(this.recording) : [], slow, ...(this.entrants?{robots:this.robots.map(r=>r.frame())}:{}) };
     }
     free() { this.world.free(); }
 }

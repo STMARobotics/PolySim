@@ -69,9 +69,10 @@ export interface Snapshot {
     recording: InputFrame[];
     recordingOffset?: number;
     slow: boolean;
+    /** Missing from runs saved before every run had it. */
+    scores?: AllianceScores;
     // Matches with several robots only.
     robots?: RobotFrame[];
-    scores?: AllianceScores;
     fills?: Record<string, number>;
 }
 export type ToWorker = {

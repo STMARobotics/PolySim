@@ -92,7 +92,7 @@ test('the finished robot picks coral up off the floor and scores it on L2',()=>{
     for(let t=0;t<240;t++)drive(0,.165-sim.pose().y,facing(0),t<5?held('u'):[]);
     for(let t=0;t<480;t++)drive(.35,Math.max(-1,Math.min(1,4*(.165-sim.pose().y))),facing(0),[]);
     for(let t=0;t<240&&!sim.score;t++)drive(.2,0,facing(0),held('k'));
-    assert.equal(sim.score,3,sim.log[0]);
+    assert.equal(sim.score,3,sim.log[0]);assert.deepEqual(sim.scores,{blue:3,red:0});
     assert.match(sim.log.join(),/Blue reef L2/);
     sim.free();
 });

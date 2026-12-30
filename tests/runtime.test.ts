@@ -81,6 +81,8 @@ test('sample launch from initial pose scores a descending target crossing', () =
             sim.step(controls(0, ['k']));
         assert.equal(sim.releases, 1);
         assert.equal(sim.scored, 1);
+        assert.ok(sim.score > 0);
+        assert.deepEqual(sim.snapshot(true).scores, { blue: sim.score, red: 0 }, 'a goal that belongs to nobody counts for blue');
     }
     finally {
         sim.free();
