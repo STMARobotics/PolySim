@@ -109,7 +109,7 @@ PolySim opens on **Robots**, a list of the team's posted robots and your own pri
 
 A saved robot is **private**: only you can see it, and its row is purple. **Post** shows it to the whole team. Two posted robots in a season can't share a name, ignoring capitals and extra spaces. If the name is taken, rename yours and post again. Private robots can be renamed; posted ones can't be renamed or changed. Saving changes to a posted robot makes a new private robot, which you can post as a new version such as "Rover v2". Robots saved before posting existed count as posted.
 
-Each posted robot keeps one **high score**: its best finished **Match**, with who drove it and the gear ratio they used. Anyone on the team can set one with any posted robot. Private robots, Practice, Multiplayer and matches that don't reach 0:00 never count. A duplicate or new version starts without one. A match needs a saved robot, so Drive and Match offer to save first; you can still practice without saving.
+Each posted robot keeps one **high score**: its best finished **Match**, with who drove it and the gear ratio they used. You drive for blue, so points scored in red's goals don't count. Anyone on the team can set one with any posted robot. Private robots, Practice, Multiplayer and matches that don't reach 0:00 never count. A duplicate or new version starts without one. A match needs a saved robot, so Drive and Match offer to save first; you can still practice without saving.
 
 Robots you created have a **Delete** button. It asks first, then removes the robot and all its saved versions for everyone. There is no undo and no backup. Copies that teammates made are not affected.
 

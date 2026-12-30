@@ -366,7 +366,7 @@ worker.onmessage = ({ data }: {
             if (matchFinished() && scoredRun !== activeRunId) {
                 scoredRun = activeRunId;
                 // Only posted robots have a high score.
-                if (!cloudEnabled() || isPosted(runDocument!.id)) void recordScore(runDocument!, runGear!, snapshot.score);
+                if (!cloudEnabled() || isPosted(runDocument!.id)) void recordScore(runDocument!, runGear!, soloScore(snapshot));
             }
             if (!snapshot.running || performance.now() - lastUI > 100) {
                 lastUI = performance.now();
@@ -719,6 +719,8 @@ function addConnection(source:string,target:string,pieceType=pieceTypesFor(doc)[
     }
     commit(d => { const e = { id: id(), source, target,pieceType,duration: .25, key: 'j', trigger: 'hold' as const, priority: 0, concurrency: 1 }; d.edges.push(e); selected = e.id; });
 }
+/** A lone robot plays for blue, so points it gives red don't count. */
+const soloScore = (s: Snapshot) => s.scores?.blue ?? s.score;
 function updateRuntime() {
     const s = snapshot;
     // Only a match has a clock.
@@ -728,7 +730,7 @@ function updateRuntime() {
     $('#hud-time').classList.toggle('word', !!label);
     $('#hud-blue').textContent = String(s?.scores?.blue ?? 0);
     $('#hud-red').textContent = String(s?.scores?.red ?? 0);
-    $('#runtime-status').textContent = mode === 'edit' ? '' : driveMode === 'multiplayer' ? (s?.slow ? 'The host’s computer is running slower' : multiplayer.status()) : countdown.active ? 'Match starts in '+countdown.remaining : matchFinished() ? 'Match over · Final score '+s!.score : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
+    $('#runtime-status').textContent = mode === 'edit' ? '' : driveMode === 'multiplayer' ? (s?.slow ? 'The host’s computer is running slower' : multiplayer.status()) : countdown.active ? 'Match starts in '+countdown.remaining : matchFinished() ? 'Match over · Final score '+soloScore(s!) : s?.slow ? 'Simulation running slower' : s?.blocked[0] ?? `${mode === 'running' ? 'Running' : 'Paused'} · ${s?.tokens.length ?? 0} internal`;
     $('#runtime-status').classList.toggle('warning-text', !!s?.blocked.length || !!s?.slow);
 }
 function showValidation() { const issues = validate(doc); modal(modalHead('Design check', 'Validation & model scope') + `<div class="modal-body"><div class="notice">Fix errors before driving. Model notes describe the limits of this offline prototype.</div><div class="issue-list">${issues.map(i => `<button class="issue ${i.level}" data-issue="${esc(i.object)}"><span>${i.level === 'error' ? '⚠' : 'ⓘ'}</span><div><strong>${i.level === 'error' ? 'Fix required' : 'Model note'}</strong><p>${esc(displayIssue(i.message))}</p></div></button>`).join('')}</div></div>`); }

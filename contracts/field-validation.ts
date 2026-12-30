@@ -9,6 +9,11 @@ export function ensureField(d:RobotDocument){
   // Move untouched pre-physics-update net defaults onto the barge centerline once.
   if(['blue:net','red:net'].includes(g.id)&&[.31,.3048].some(x=>Math.abs(Math.abs(g.position[0])-x)<1e-8))g.position[0]=0;
  }
+ // The default nets used to be on each other's side. Untouched ones, which saving rounds to a half inch, change places.
+ if(d.seasonId==='reefscape-2025')for(const g of d.field.scoringElements){
+  const old=g.id==='blue:net'?-1.85:g.id==='red:net'?1.85:undefined;
+  if(old!==undefined&&Math.abs(g.position[1]-old)<.01)g.position[1]=-g.position[1];
+ }
  d.field.bounciness ??={};for(const type of seasonFor(d.seasonId).pieceTypes)d.field.bounciness[type.id] ??=type.bounciness ?? .35;return d;
 }
 export function validateField(d:RobotDocument):string[] {

@@ -37,10 +37,11 @@ for(const sign of [-1,1]) {
     box(`${prefix}:processor:left`,[px-.47,py,inch(17)],[.23,.18,inch(34)],color);
     box(`${prefix}:processor:right`,[px+.47,py,inch(17)],[.23,.18,inch(34)],color);
     goal(`${prefix}:processor`,`${team} processor`,[px,py,inch(17)],[inch(28),.24,inch(20)],0,6,100,'algae',sign<0?['+Y']:['-Y']);
-    goal(`${prefix}:net`,`${team} net`,[0,sign*1.85,inch(76)],[inch(48),inch(144),.14],0,4,100,'algae');
+    // Each alliance's net and cages are on its own left, across from its processor.
+    goal(`${prefix}:net`,`${team} net`,[0,-sign*1.85,inch(76)],[inch(48),inch(144),.14],0,4,100,'algae');
     for(const [index,y] of [inch(41.5),inch(84.375),inch(127.375)].entries()) {
         const z=index===0?inch(30.125):inch(3.125);
-        for(const dx of [-inch(3.6875),inch(3.6875)])box(`${prefix}:cage:${index}:${dx}`,[dx,sign*y,z+inch(12)],[.035,inch(7.375),inch(24)],color);
+        for(const dx of [-inch(3.6875),inch(3.6875)])box(`${prefix}:cage:${index}:${dx}`,[dx,-sign*y,z+inch(12)],[.035,inch(7.375),inch(24)],color);
     }
 }
 box('barge:crossbar',[0,0,inch(62)],[inch(44),width+.8,.18],0x8297ac);
@@ -55,7 +56,7 @@ for(const sy of [-1,1]) {
     for(const sx of [-1,1])box(`coral-station:${sx}:${sy}`,[sx*(length/2-.851154),sy*(width/2-.65532),.68],[inch(76),.14,1.36],sx<0?0x286dcc:0xc93648,-sx*sy*36*Math.PI/180);
 }
 for(const sx of [-1,1])box('alliance-wall:'+sx,[sx*(length/2+.05),0,.55],[.10,width-2.1,1.10],sx<0?0x286dcc:0xc93648);
-export const reefscape:SeasonDefinition={id:'reefscape-2025',title:'2025 · REEFSCAPE',version:'1.1.0',length,width,start:[-6.8,0,0],
+export const reefscape:SeasonDefinition={id:'reefscape-2025',title:'2025 · REEFSCAPE',version:'1.2.0',length,width,start:[-6.8,0,0],
     // Game manual G415 and R105 (1 ft 6 in past the perimeter), and R104 (3 ft 6 in tall at the start).
     limits:{reach:inch(18),startHeight:inch(42)},
     pieceTypes:[{id:'coral',name:'Coral',shape:'tube',size:[inch(11.875),inch(4.5),inch(4.5)],radius:Math.hypot(inch(11.875)/2,inch(2.25)),innerRadius:inch(2),mass:.65,color:0xf4f3e8,bounciness:.35},{id:'algae',name:'Algae',shape:'sphere',size:[inch(16.25),inch(16.25),inch(16.25)],radius:inch(8.125),mass:.4,color:0x46c99a,bounciness:.35}],pieces,geometry,

@@ -6,7 +6,7 @@ import {pieceGeometry} from '../ui/piece-geometry';
 import {RAPIER,Simulation,MAX_LOOSE_PIECES} from '../simulation/runtime';
 import {createSeasonRobot,seasonFor} from '../seasons/registry';
 import {ensureField} from '../contracts/field-validation';
-import {parseDocument,type Vec3} from '../contracts/model';
+import {parseDocument,type RobotDocument,type Vec3} from '../contracts/model';
 import {documentInput} from '../service/documents';
 import type {ScoringElement} from '../contracts/field';
 before(async()=>{await RAPIER.init();});
@@ -72,6 +72,30 @@ test('human-player feeding stops at the loose-piece limit',()=>{
  }finally{sim.free();}
 });
 
+test('each net is on its alliance\'s left, across from its processor, also in robots saved with the nets swapped',()=>{
+ const net=(d:RobotDocument,a:string)=>d.field!.scoringElements.find(g=>g.id===a+':net')!,sides=(d:RobotDocument)=>['blue','red'].map(a=>+net(d,a).position[1].toFixed(2));
+ const d=createSeasonRobot('reefscape-2025'),season=seasonFor('reefscape-2025');
+ // Blue drives toward +X, so its left is +Y.
+ assert.deepEqual(sides(ensureField(structuredClone(d))),[1.85,-1.85]);
+ for(const [a,side] of [['blue',1],['red',-1]] as const){
+  assert.equal(Math.sign(d.field!.scoringElements.find(g=>g.id===a+':processor')!.position[1]),-side);
+  const cages=season.geometry.filter(b=>b.id.startsWith(a+':cage:'));assert.equal(cages.length,6);assert.ok(cages.every(b=>Math.sign(b.position[1])===side));
+ }
+ for(const y of [1.85,1.8542]){ // As shipped, and as rounded by saving.
+  const old=structuredClone(d);net(old,'blue').position[1]=-y;net(old,'red').position[1]=y;net(old,'blue').points=9;
+  const fixed=parseDocument(old);assert.deepEqual(sides(fixed),[1.85,-1.85]);assert.equal(net(fixed,'blue').points,9);
+  assert.deepEqual(parseDocument(fixed),fixed,'loading again changes nothing');
+ }
+ const moved=structuredClone(d);net(moved,'blue').position[1]=-1;assert.equal(net(parseDocument(moved),'blue').position[1],-1,'a net the user moved stays put');
+});
+test('a lone robot scoring in the net on its left scores for blue',()=>{
+ const sim=new Simulation(createSeasonRobot('reefscape-2025'));
+ try{
+  (sim as any).spawn('shot',[0,1.85,2.38],[0,0,-1],[0,0,0],'algae');
+  for(let i=0;i<120;i++)sim.step(input());
+  assert.deepEqual(sim.scores,{blue:4,red:0});
+ }finally{sim.free();}
+});
 test('bounciness settings round-trip, reject invalid values and keep new net edits after one-time migration',()=>{
  const d=ensureField(createSeasonRobot('reefscape-2025'));d.field!.bounciness={coral:0,algae:.9};
  assert.deepEqual(documentInput(d).document.field!.bounciness,{coral:0,algae:.9});
